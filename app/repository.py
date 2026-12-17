@@ -23,6 +23,18 @@ class NotFoundError(RepositoryError):
     pass
 
 
+def _transaction_get(transaction, document_ref):
+    result = transaction.get(document_ref)
+    if hasattr(result, "exists"):
+        return result
+    try:
+        return next(iter(result))
+    except StopIteration as exc:
+        raise RepositoryError(
+            "Firestore transaction returned no document snapshot"
+        ) from exc
+
+
 class Repository(ABC):
     @abstractmethod
     def ping(self) -> bool: ...
@@ -369,7 +381,7 @@ class FirestoreRepository(Repository):
 
         @firebase_firestore.transactional
         def write(tx):
-            existing_key = tx.get(key_ref)
+            existing_key = _transaction_get(tx, key_ref)
             if existing_key.exists:
                 existing = existing_key.to_dict()
                 if (
@@ -380,7 +392,7 @@ class FirestoreRepository(Repository):
                 existing_ref = self._db.collection(collection).document(
                     existing["doc_id"]
                 )
-                target = tx.get(existing_ref)
+                target = _transaction_get(tx, existing_ref)
                 if not target.exists:
                     raise RepositoryError("Idempotency record points to missing document")
                 return target.to_dict()
@@ -411,7 +423,7 @@ class FirestoreRepository(Repository):
         @firebase_firestore.transactional
         def write(tx):
             if idempotency_ref:
-                existing_key = tx.get(idempotency_ref)
+                existing_key = _transaction_get(tx, idempotency_ref)
                 if existing_key.exists:
                     existing = existing_key.to_dict()
                     if (
@@ -424,12 +436,12 @@ class FirestoreRepository(Repository):
                     existing_ref = self._db.collection("stocks").document(
                         existing["doc_id"]
                     )
-                    target = tx.get(existing_ref)
+                    target = _transaction_get(tx, existing_ref)
                     if not target.exists:
                         raise RepositoryError("Idempotency record points to missing document")
                     return target.to_dict()
 
-            existing = tx.get(key_ref)
+            existing = _transaction_get(tx, key_ref)
             if existing.exists:
                 raise ConflictError("A stock already exists for this exchange and trading symbol")
             if idempotency_ref:
