@@ -1,5 +1,6 @@
 from functools import lru_cache
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -14,6 +15,9 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     rate_limit_per_minute: int = 120
     mcp_allowed_hosts: str = "localhost,127.0.0.1,localhost:*,127.0.0.1:*"
+    keepalive_url: str = ""
+    render_external_url: str = ""
+    keepalive_interval_seconds: float = Field(default=5.0, gt=0)
 
 
 @lru_cache

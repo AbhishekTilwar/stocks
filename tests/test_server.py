@@ -2,7 +2,7 @@ from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.repository import MemoryRepository, RepositoryError
-from app.server import create_app
+from app.server import _keepalive_target, create_app
 from app.services import StockAnalysisService
 
 
@@ -54,3 +54,19 @@ def test_firestore_failure_is_reported_without_details() -> None:
         response = client.get("/health")
         assert response.status_code == 503
         assert response.json()["error"]["code"] == "DATASTORE_UNAVAILABLE"
+
+
+def test_keepalive_target_uses_render_external_url() -> None:
+    settings = Settings(
+        render_external_url="https://stock-analysis-mcp.onrender.com"
+    )
+    assert (
+        _keepalive_target(settings)
+        == "https://stock-analysis-mcp.onrender.com/health"
+    )
+
+    override = Settings(
+        keepalive_url="https://override.example/health",
+        render_external_url="https://stock-analysis-mcp.onrender.com",
+    )
+    assert _keepalive_target(override) == "https://override.example/health"

@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import asyncio
 import hmac
 import logging
 import time
 from collections import defaultdict
+from contextlib import asynccontextmanager
 from uuid import uuid4
 
+import httpx
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -265,6 +268,28 @@ class RateLimiter:
         return True
 
 
+def _keepalive_target(settings: Settings) -> str | None:
+    target = settings.keepalive_url or settings.render_external_url
+    if not target:
+        return None
+    target = target.rstrip("/")
+    if target.endswith("/health"):
+        return target
+    return f"{target}/health"
+
+
+async def keepalive_loop(url: str, interval_seconds: float) -> None:
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        while True:
+            try:
+                response = await client.get(url)
+                response.raise_for_status()
+                LOGGER.info("keepalive_ping status=%s url=%s", response.status_code, url)
+            except httpx.HTTPError as exc:
+                LOGGER.warning("keepalive_ping_failed url=%s error=%s", url, exc)
+            await asyncio.sleep(interval_seconds)
+
+
 class ApiKeyMiddleware(BaseHTTPMiddleware):
     def __init__(self, app, settings: Settings, limiter: RateLimiter) -> None:
         super().__init__(app)
@@ -339,6 +364,31 @@ def create_app(service: StockAnalysisService, settings: Settings):
     ]
     mcp = create_mcp_server(service, allowed_hosts)
     app = mcp.streamable_http_app()
+    original_lifespan = app.router.lifespan_context
+    keepalive_target = _keepalive_target(settings)
+
+    @asynccontextmanager
+    async def combined_lifespan(application):
+        async with original_lifespan(application):
+            keepalive_task = None
+            if keepalive_target:
+                keepalive_task = asyncio.create_task(
+                    keepalive_loop(
+                        keepalive_target,
+                        settings.keepalive_interval_seconds,
+                    )
+                )
+            try:
+                yield
+            finally:
+                if keepalive_task:
+                    keepalive_task.cancel()
+                    try:
+                        await keepalive_task
+                    except asyncio.CancelledError:
+                        pass
+
+    app.router.lifespan_context = combined_lifespan
     app.add_middleware(
         ApiKeyMiddleware,
         settings=settings,

@@ -56,6 +56,8 @@ repository and do not contact Firestore.
 | `FIREBASE_CREDENTIALS_JSON` | One credential method | Full service-account JSON as a Render secret |
 | `GOOGLE_APPLICATION_CREDENTIALS` | One credential method | Local path to service-account JSON |
 | `MCP_ALLOWED_HOSTS` | Yes | Comma-separated exact Host values, including Render host |
+| `KEEPALIVE_URL` | No | Optional full `/health` URL override |
+| `KEEPALIVE_INTERVAL_SECONDS` | No | In-process ping interval; default 5 |
 | `RATE_LIMIT_PER_MINUTE` | No | MCP requests per minute per client |
 | `LOG_LEVEL` | No | Python logging level |
 | `PORT` | Render sets | HTTP port |
@@ -66,11 +68,10 @@ Use either `FIREBASE_CREDENTIALS_JSON` or
 ## Browser Firebase configuration
 
 The public browser configuration is in
-[web/firebase-config.js](web/firebase-config.js). It initializes both Firestore
-and Cloud Storage for browser clients. Firebase web API keys are identifiers,
-not service-account credentials. Protect the project with Firebase Authentication
-and Firestore/Storage security rules; do not put a service-account key in this
-file.
+[web/firebase-config.js](web/firebase-config.js). It initializes Firestore
+for browser clients. Firebase web API keys are identifiers, not service-account
+credentials. Protect the project with Firebase Authentication and Firestore
+security rules; do not put a service-account key in this file.
 
 ## Firestore setup
 
@@ -201,21 +202,14 @@ all market prices and reasoning.
 
 ## Keepalive
 
-The repository includes `scripts/keepalive.py` and a scheduled GitHub Actions
-workflow. The workflow runs every five minutes and pings the public `/health`
-endpoint every five seconds for approximately 4.75 minutes. GitHub scheduled
-workflows have an unavoidable minimum five-minute cadence, so a separate
-external uptime monitor is preferable if exact uninterrupted five-second
-intervals are required.
+The backend runs an in-process keepalive task when it starts. On Render it uses
+the automatically supplied `RENDER_EXTERNAL_URL` and pings
+`<RENDER_EXTERNAL_URL>/health` every five seconds. You can override the target
+with `KEEPALIVE_URL` or change the interval with
+`KEEPALIVE_INTERVAL_SECONDS`.
 
-Create a GitHub Actions secret named `KEEPALIVE_URL` with:
-
-```text
-https://<render-host>/health
-```
-
-The workflow is in `.github/workflows/keepalive.yml`. It does not require an
-MCP API key because `/health` is intentionally public.
+The keepalive target is public and does not require an MCP API key. The task
+starts and stops with the application lifespan.
 
 ## Evaluation semantics
 
