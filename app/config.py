@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     keepalive_url: str = ""
     render_external_url: str = ""
     keepalive_interval_seconds: float = Field(default=5.0, gt=0)
+    cors_allowed_origins: str = "*"
 
 
 @lru_cache

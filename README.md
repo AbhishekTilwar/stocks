@@ -56,6 +56,7 @@ repository and do not contact Firestore.
 | `FIREBASE_SERVICE_ACCOUNT_FILE` | Local | Path to a service-account JSON file |
 | `KEEPALIVE_URL` | No | Optional full `/health` URL override |
 | `KEEPALIVE_INTERVAL_SECONDS` | No | In-process ping interval; default 5 |
+| `CORS_ALLOWED_ORIGINS` | No | Comma-separated Vercel dashboard origins |
 | `RATE_LIMIT_PER_MINUTE` | No | MCP requests per minute per client |
 | `LOG_LEVEL` | No | Python logging level |
 | `PORT` | Render sets | HTTP port |
@@ -135,6 +136,44 @@ Use the MCP endpoint:
 
 The server uses Streamable HTTP and requires
 `Accept: application/json, text/event-stream`.
+
+## React dashboard
+
+The React dashboard is in `dashboard/`. It reads verified evaluation records
+from the backend REST API and never connects directly to Firebase.
+
+Local setup:
+
+```bash
+cd dashboard
+cp .env.example .env
+npm install
+npm run dev
+```
+
+Set `VITE_API_BASE_URL` to the backend origin, for example:
+
+```text
+VITE_API_BASE_URL=https://stocks-ukii.onrender.com
+```
+
+The dashboard production build:
+
+```bash
+cd dashboard
+npm test
+npm run build
+```
+
+For Vercel:
+
+1. Import the repository and set the root directory to `dashboard`.
+2. Set `VITE_API_BASE_URL` to the Render backend origin.
+3. Set `CORS_ALLOWED_ORIGINS` on Render to the Vercel dashboard origin.
+4. Deploy with the included `vercel.json` SPA rewrite.
+
+The dashboard displays backend outcomes only. It does not calculate or decide
+prediction success.
 
 ## Example tool calls
 

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
 
@@ -94,6 +94,26 @@ def _prediction_or_raise(repository: Repository, prediction_id: str) -> dict[str
 
 def _percentage_change(current: float, reference: float) -> float:
     return round(((current - reference) / reference) * 100, 6)
+
+
+def _horizon_end(
+    prediction_timestamp: datetime, horizon: str
+) -> datetime:
+    durations = {
+        "1 day": timedelta(days=1),
+        "1 week": timedelta(days=7),
+        "1 month": timedelta(days=30),
+    }
+    return prediction_timestamp + durations[horizon]
+
+
+def _actual_direction(
+    actual_price: float, reference_price: float
+) -> str:
+    movement = _percentage_change(actual_price, reference_price)
+    if abs(movement) <= 1.0:
+        return "SIDEWAYS"
+    return "UP" if actual_price > reference_price else "DOWN"
 
 
 def _performance_summary(evaluations: list[dict[str, Any]]) -> dict[str, Any]:
@@ -434,54 +454,68 @@ class StockAnalysisService:
         )
         reference = prediction["reference_price"]
         actual = request.actual_price
+        actual_timestamp = _utc(request.actual_timestamp)
+        prediction_timestamp = _utc(
+            datetime.fromisoformat(prediction["analysis_timestamp"])
+        )
         movement = round(actual - reference, 6)
         movement_pct = _percentage_change(actual, reference)
-        direction = prediction["expected_direction"]
-        if direction == "UP":
-            directional_accuracy = actual > reference
-        elif direction == "DOWN":
-            directional_accuracy = actual < reference
-        else:
-            directional_accuracy = abs(movement_pct) <= 1.0
+        predicted_direction = prediction["expected_direction"]
+        actual_direction = _actual_direction(actual, reference)
+        direction_correct = actual_direction == predicted_direction
 
-        bars = [_ohlc_dump(bar) for bar in request.market_bars]
+        bars = []
+        for bar in request.market_bars:
+            dumped = _ohlc_dump(bar)
+            bar_timestamp = _utc(datetime.fromisoformat(dumped["timestamp"]))
+            if prediction_timestamp <= bar_timestamp <= actual_timestamp:
+                bars.append(dumped)
         if request.actual_ohlc:
-            bars.append(_ohlc_dump(request.actual_ohlc))
+            dumped = _ohlc_dump(request.actual_ohlc)
+            bar_timestamp = _utc(datetime.fromisoformat(dumped["timestamp"]))
+            if prediction_timestamp <= bar_timestamp <= actual_timestamp:
+                bars.append(dumped)
+        bars.sort(key=lambda item: item["timestamp"])
 
         target = prediction.get("target_price")
         stop = prediction.get("stop_loss")
         target_hit: bool | None = None
-        stop_hit: bool | None = None
+        stop_loss_hit: bool | None = None
         hit_ordering_reliable = False
+        ambiguous_level_touch = False
+        target_time: str | None = None
+        stop_time: str | None = None
         if bars and target is not None and stop is not None:
-            if direction == "UP":
-                target_hits = [
-                    bar["timestamp"] for bar in bars if bar["high"] >= target
-                ]
-                stop_hits = [
-                    bar["timestamp"] for bar in bars if bar["low"] <= stop
-                ]
-            elif direction == "DOWN":
-                target_hits = [
-                    bar["timestamp"] for bar in bars if bar["low"] <= target
-                ]
-                stop_hits = [
-                    bar["timestamp"] for bar in bars if bar["high"] >= stop
-                ]
-            else:
-                target_hits = []
-                stop_hits = []
-            target_hit = bool(target_hits)
-            stop_hit = bool(stop_hits)
-            if target_hit and stop_hit:
-                hit_ordering_reliable = min(target_hits) != min(stop_hits)
-            else:
-                hit_ordering_reliable = True
+            target_times = []
+            stop_times = []
+            for bar in bars:
+                if predicted_direction == "UP":
+                    target_touched = bar["high"] >= target
+                    stop_touched = bar["low"] <= stop
+                else:
+                    target_touched = bar["low"] <= target
+                    stop_touched = bar["high"] >= stop
+                if target_touched and stop_touched:
+                    ambiguous_level_touch = True
+                if target_touched:
+                    target_times.append(bar["timestamp"])
+                if stop_touched:
+                    stop_times.append(bar["timestamp"])
+            target_time = target_times[0] if target_times else None
+            stop_time = stop_times[0] if stop_times else None
+            target_hit = target_time is not None
+            stop_loss_hit = stop_time is not None
+            hit_ordering_reliable = (
+                target_time is not None or stop_time is not None
+            ) and not ambiguous_level_touch
+            if target_time and stop_time and target_time == stop_time:
+                ambiguous_level_touch = True
+                hit_ordering_reliable = False
 
         mfe: float | None = None
         mae: float | None = None
-        if bars and direction != "SIDEWAYS":
-            if direction == "UP":
+        if bars and predicted_direction != "SIDEWAYS":
+            if predicted_direction == "UP":
                 mfe = round(
                     (max(bar["high"] for bar in bars) - reference)
                     / reference
@@ -525,21 +559,73 @@ class StockAnalysisService:
                 ((entry - actual) / entry * 100) - transaction_cost, 6
             )
 
+        actual_return_percentage = (
+            hypothetical_return
+            if hypothetical_return is not None
+            else hypothetical_short_return
+            if hypothetical_short_return is not None
+            else movement_pct
+        )
+        horizon_complete = actual_timestamp >= _horizon_end(
+            prediction_timestamp, prediction["prediction_horizon"]
+        )
+
         if (
             request.market_calendar_status != "TRADING_DAY"
             or request.corporate_action_context
         ):
-            outcome = "NEUTRAL"
-        elif not directional_accuracy:
-            outcome = "INCORRECT"
-        elif target_hit is None:
-            outcome = "NEUTRAL"
-        elif target_hit:
-            outcome = "CORRECT"
-        elif stop_hit:
-            outcome = "INCORRECT"
+            outcome = "AMBIGUOUS"
+            direction_correct = None
+            explanation = "Historical OHLC data is insufficient or invalid"
+        elif not bars:
+            outcome = "EXPIRED" if horizon_complete else "OPEN"
+            direction_correct = None
+            explanation = (
+                "Historical OHLC data is missing after the horizon ended"
+                if horizon_complete
+                else "Historical OHLC data is missing and horizon remains open"
+            )
+        elif ambiguous_level_touch:
+            outcome = "AMBIGUOUS"
+            direction_correct = None
+            explanation = (
+                "Target and stop-loss touched in the same candle without "
+                "lower-timeframe ordering evidence"
+            )
+        elif target_time and stop_time and target_time < stop_time:
+            outcome = "TARGET_HIT"
+            explanation = "Target was reached before the stop-loss"
+        elif target_time and stop_time and stop_time < target_time:
+            outcome = "STOP_LOSS_HIT"
+            explanation = "Stop-loss was reached before the target"
+        elif target_time:
+            outcome = "TARGET_HIT"
+            explanation = "Target was reached"
+        elif stop_time:
+            outcome = "STOP_LOSS_HIT"
+            explanation = "Stop-loss was reached"
+        elif not horizon_complete:
+            outcome = "OPEN"
+            direction_correct = None
+            explanation = "Prediction horizon has not completed"
         else:
-            outcome = "PARTIAL"
+            outcome = (
+                "DIRECTION_CORRECT"
+                if direction_correct
+                else "DIRECTION_WRONG"
+            )
+            explanation = (
+                "Actual direction matched the predicted direction"
+                if direction_correct
+                else "Actual direction differed from the predicted direction"
+            )
+
+        if outcome in ("TARGET_HIT", "DIRECTION_CORRECT"):
+            successful: bool | None = True
+        elif outcome in ("STOP_LOSS_HIT", "DIRECTION_WRONG", "INVALIDATED"):
+            successful = False
+        else:
+            successful = None
 
         reasons = []
         if not bars:
@@ -559,21 +645,63 @@ class StockAnalysisService:
             )
         reasons.extend(request.data_quality_notes)
 
+        actual_high = max(bar["high"] for bar in bars) if bars else actual
+        actual_low = min(bar["low"] for bar in bars) if bars else actual
+        if outcome == "TARGET_HIT":
+            actual_exit_price = target
+        elif outcome == "STOP_LOSS_HIT":
+            actual_exit_price = stop
+        else:
+            actual_exit_price = actual
+
+        risk = abs(entry - stop) if entry and stop else None
+        risk_reward_achieved = (
+            round(actual_return_percentage / risk, 6)
+            if actual_return_percentage is not None and risk
+            else None
+        )
+        evaluation_method = (
+            "AMBIGUOUS_MARKET_DATA"
+            if outcome == "AMBIGUOUS"
+            else "OHLC_LEVEL_ORDERING"
+            if bars
+            else "MISSING_HISTORICAL_DATA"
+        )
+
         data = {
             "evaluation_id": str(uuid4()),
             "prediction_id": str(request.prediction_id),
             "stock_id": prediction["stock_id"],
+            "stock_symbol": prediction["trading_symbol"],
+            "prediction_timestamp": prediction["analysis_timestamp"],
+            "evaluation_timestamp": actual_timestamp.isoformat(),
             "prediction_horizon": prediction["prediction_horizon"],
+            "reference_price": reference,
+            "predicted_direction": predicted_direction,
+            "actual_direction": actual_direction,
+            "decision": prediction["decision"],
+            "entry_price": entry,
+            "target_price": target,
+            "stop_loss": stop,
             "analysis_timestamp": prediction["analysis_timestamp"],
             "actual_price": actual,
-            "actual_timestamp": request.actual_timestamp.astimezone(
-                timezone.utc
-            ).isoformat(),
+            "actual_high": actual_high,
+            "actual_low": actual_low,
+            "actual_exit_price": actual_exit_price,
+            "market_bars": bars,
+            "actual_timestamp": actual_timestamp.isoformat(),
             "absolute_price_movement": movement,
             "percentage_price_movement": movement_pct,
-            "directional_accuracy": directional_accuracy,
+            "directional_accuracy": direction_correct,
             "target_hit": target_hit,
-            "stop_loss_hit": stop_hit,
+            "stop_loss_hit": stop_loss_hit,
+            "direction_correct": direction_correct,
+            "successful": successful,
+            "outcome": outcome,
+            "actual_return_percentage": actual_return_percentage,
+            "risk_reward_achieved": risk_reward_achieved,
+            "evaluation_method": evaluation_method,
+            "confidence_score": prediction.get("confidence_score"),
             "hit_ordering_reliable": hit_ordering_reliable,
             "maximum_favourable_excursion_percentage": mfe,
             "maximum_adverse_excursion_percentage": mae,
@@ -583,12 +711,21 @@ class StockAnalysisService:
             "actual_realised_return_basis": "NOT_SUPPLIED",
             "transaction_cost_percentage": transaction_cost,
             "prediction_outcome": outcome,
-            "data_quality": "intraday_bars" if bars else "single_actual_price",
+            "data_quality": (
+                "INTRADAY_OHLC"
+                if bars
+                else "MISSING_HISTORICAL_DATA"
+            ),
             "insufficient_data_reasons": reasons,
             "market_calendar_status": request.market_calendar_status,
             "corporate_action_context": request.corporate_action_context,
             "data_quality_notes": request.data_quality_notes,
+            "reasoning": (
+                f"{prediction.get('reasoning', '')} "
+                f"Evaluation: {explanation}"
+            ).strip(),
             "created_at": _now(),
+            "updated_at": _now(),
         }
         try:
             created = self.repository.save_evaluation(

@@ -12,6 +12,16 @@ Session = Literal["morning", "midday", "closing"]
 Horizon = Literal["1 day", "1 week", "1 month"]
 PredictionStatus = Literal["OPEN", "EVALUATED", "EXPIRED"]
 ReassessmentStatus = Literal["VALID", "STRENGTHENED", "WEAKENED", "INVALIDATED"]
+EvaluationOutcome = Literal[
+    "TARGET_HIT",
+    "STOP_LOSS_HIT",
+    "DIRECTION_CORRECT",
+    "DIRECTION_WRONG",
+    "EXPIRED",
+    "OPEN",
+    "AMBIGUOUS",
+    "INVALIDATED",
+]
 
 
 class StrictModel(BaseModel):
@@ -202,6 +212,17 @@ class EvaluateStockInput(StrictModel):
 class PerformanceInput(StrictModel):
     stock_id: UUID | None = None
     horizon: Horizon | None = None
+    limit: int = Field(default=100, ge=1, le=500)
+    cursor: str | None = None
+
+
+class EvaluationFilterInput(StrictModel):
+    stock: str | None = Field(default=None, max_length=100)
+    date_from: datetime | None = None
+    date_to: datetime | None = None
+    outcome: EvaluationOutcome | None = None
+    prediction_horizon: Horizon | None = None
+    decision: Decision | None = None
     limit: int = Field(default=100, ge=1, le=500)
     cursor: str | None = None
 

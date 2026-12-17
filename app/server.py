@@ -11,10 +11,12 @@ import httpx
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from app.config import Settings
+from app.api import register_api_routes
 from app.models import (
     DailyReportInput,
     EvaluateStockInput,
@@ -106,6 +108,7 @@ def create_mcp_server(
             enable_dns_rebinding_protection=False,
         ),
     )
+    register_api_routes(mcp, service)
 
     @mcp.tool(name="add_stock")
     def add_stock(request: StockCreate) -> dict:
@@ -303,7 +306,7 @@ class PublicMcpMiddleware(BaseHTTPMiddleware):
         started = time.monotonic()
         path = request.url.path
 
-        if path.startswith("/mcp"):
+        if path.startswith("/mcp") or path.startswith("/api"):
             if not self.limiter.allowed(
                 request.client.host if request.client else "unknown"
             ):
@@ -357,8 +360,19 @@ def create_app(service: StockAnalysisService, settings: Settings):
                         pass
 
     app.router.lifespan_context = combined_lifespan
+    origins = [
+        origin.strip()
+        for origin in settings.cors_allowed_origins.split(",")
+        if origin.strip()
+    ] or ["*"]
     app.add_middleware(
         PublicMcpMiddleware,
         limiter=RateLimiter(settings.rate_limit_per_minute),
+    )
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=origins,
+        allow_methods=["GET", "OPTIONS"],
+        allow_headers=["*"],
     )
     return app

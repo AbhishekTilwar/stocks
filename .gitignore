@@ -7,3 +7,5 @@ htmlcov/
 *.py[cod]
 *firebase-adminsdk*.json
 *service-account*.json
+dashboard/node_modules/
+dashboard/dist/
