@@ -11,23 +11,19 @@ class FailingRepository(MemoryRepository):
         raise RepositoryError("Firestore unavailable")
 
 
-def test_health_is_public_and_mcp_requires_api_key() -> None:
+def test_health_and_mcp_are_public() -> None:
     app = create_app(
         StockAnalysisService(MemoryRepository()),
-        Settings(mcp_api_key="test-secret", mcp_allowed_hosts="testserver"),
+        Settings(mcp_allowed_hosts="testserver"),
     )
     with TestClient(app) as client:
         health = client.get("/health")
         assert health.status_code == 200
         assert health.headers["X-Request-ID"]
 
-        unauthorized = client.post("/mcp", json={})
-        assert unauthorized.status_code == 401
-
         accepted = client.post(
             "/mcp",
             headers={
-                "X-API-Key": "test-secret",
                 "Accept": "application/json, text/event-stream",
                 "Content-Type": "application/json",
             },
@@ -47,7 +43,6 @@ def test_health_is_public_and_mcp_requires_api_key() -> None:
         tools = client.post(
             "/mcp",
             headers={
-                "Authorization": "Bearer test-secret",
                 "Accept": "application/json, text/event-stream",
                 "Content-Type": "application/json",
             },
@@ -66,23 +61,42 @@ def test_health_is_public_and_mcp_requires_api_key() -> None:
             tool_names
         )
 
-        assert client.get(
-            "/.well-known/oauth-authorization-server"
-        ).status_code == 404
-        assert client.get(
-            "/.well-known/oauth-protected-resource/mcp"
-        ).status_code == 404
-
-
 def test_firestore_failure_is_reported_without_details() -> None:
     app = create_app(
         StockAnalysisService(FailingRepository()),
-        Settings(mcp_api_key="test-secret", mcp_allowed_hosts="testserver"),
+        Settings(mcp_allowed_hosts="testserver"),
     )
     with TestClient(app) as client:
         response = client.get("/health")
         assert response.status_code == 503
         assert response.json()["error"]["code"] == "DATASTORE_UNAVAILABLE"
+
+
+def test_mcp_rate_limit_applies_without_authentication() -> None:
+    app = create_app(
+        StockAnalysisService(MemoryRepository()),
+        Settings(
+            mcp_allowed_hosts="testserver",
+            rate_limit_per_minute=1,
+        ),
+    )
+    with TestClient(app) as client:
+        headers = {
+            "Accept": "application/json, text/event-stream",
+            "Content-Type": "application/json",
+        }
+        payload = {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": {"name": "pytest", "version": "1"},
+            },
+        }
+        assert client.post("/mcp", headers=headers, json=payload).status_code == 200
+        assert client.post("/mcp", headers=headers, json=payload).status_code == 429
 
 
 def test_keepalive_target_uses_render_external_url() -> None:

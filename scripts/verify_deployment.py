@@ -1,10 +1,9 @@
 import argparse
 import json
-import os
 import urllib.request
 
 
-def request(url: str, api_key: str, payload: dict | None = None) -> tuple[int, dict]:
+def request(url: str, payload: dict | None = None) -> tuple[int, dict]:
     headers = {"Accept": "application/json"}
     data = None
     if payload is not None:
@@ -12,7 +11,6 @@ def request(url: str, api_key: str, payload: dict | None = None) -> tuple[int, d
             {
                 "Accept": "application/json, text/event-stream",
                 "Content-Type": "application/json",
-                "X-API-Key": api_key,
             }
         )
         data = json.dumps(payload).encode()
@@ -24,14 +22,10 @@ def request(url: str, api_key: str, payload: dict | None = None) -> tuple[int, d
 parser = argparse.ArgumentParser()
 parser.add_argument("base_url", help="Render base URL, without /mcp")
 args = parser.parse_args()
-api_key = os.environ.get("MCP_API_KEY")
-if not api_key:
-    parser.error("Set MCP_API_KEY in the environment")
 
-health_status, health = request(f"{args.base_url.rstrip('/')}/health", api_key)
+health_status, health = request(f"{args.base_url.rstrip('/')}/health")
 initialize_status, initialize = request(
     f"{args.base_url.rstrip('/')}/mcp",
-    api_key,
     {
         "jsonrpc": "2.0",
         "id": 1,

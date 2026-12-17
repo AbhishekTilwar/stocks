@@ -40,7 +40,7 @@ python3.12 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 cp .env.example .env
 .venv/bin/python -m pytest -q
-MCP_API_KEY=dev-secret .venv/bin/uvicorn app.main:app \
+.venv/bin/uvicorn app.main:app \
   --host 0.0.0.0 --port 10000
 ```
 
@@ -51,7 +51,6 @@ repository and do not contact Firestore.
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
-| `MCP_API_KEY` | Yes | API key used by `X-API-Key` or Bearer authentication |
 | `FIREBASE_PROJECT_ID` | Yes | Google Cloud project |
 | `FIREBASE_SERVICE_ACCOUNT_BASE64` | Render | Base64-encoded service-account JSON |
 | `FIREBASE_SERVICE_ACCOUNT_FILE` | Local | Path to a service-account JSON file |
@@ -106,8 +105,8 @@ The repository definition is in `firestore.indexes.json`.
 ## Render deployment
 
 1. Create a Render Blueprint from `render.yaml`.
-2. Set `MCP_API_KEY`, `FIREBASE_PROJECT_ID`,
-   `FIREBASE_SERVICE_ACCOUNT_BASE64`, and `MCP_ALLOWED_HOSTS`.
+2. Set `FIREBASE_PROJECT_ID`, `FIREBASE_SERVICE_ACCOUNT_BASE64`, and
+   `MCP_ALLOWED_HOSTS`.
 3. Set `MCP_ALLOWED_HOSTS` to the exact Render hostname, for example
    `stock-analysis-mcp.onrender.com`.
 4. Deploy and verify `/health`.
@@ -116,38 +115,26 @@ The repository definition is in `firestore.indexes.json`.
 No deployment is claimed by this repository. After deploying, run:
 
 ```bash
-MCP_API_KEY=<mcp-api-key> .venv/bin/python \
-  scripts/verify_deployment.py https://<render-host>
+.venv/bin/python scripts/verify_deployment.py https://<render-host>
 ```
 
-The script prints status only and never prints the API key.
+The script prints status only.
 
 ## ChatGPT MCP connection
 
-The server uses API-key authentication only. OAuth discovery and OAuth
-authorization endpoints are intentionally not exposed.
+The server is public and does not require authentication, OAuth, PKCE, API
+keys, or custom headers.
 
-Use the MCP endpoint and configure the connector to send the API key:
+Use the MCP endpoint:
 
 ```json
 {
-  "url": "https://stocks-ukii.onrender.com/mcp",
-  "headers": {
-    "X-API-Key": "<mcp-api-key>"
-  }
+  "url": "https://stocks-ukii.onrender.com/mcp"
 }
 ```
 
-The server also accepts:
-
-```text
-Authorization: Bearer <mcp-api-key>
-```
-
 The server uses Streamable HTTP and requires
-`Accept: application/json, text/event-stream`. If the ChatGPT connector cannot
-send custom headers, it cannot authenticate to this server without a separate
-compatible authentication proxy.
+`Accept: application/json, text/event-stream`.
 
 ## Example tool calls
 

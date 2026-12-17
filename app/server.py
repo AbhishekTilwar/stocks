@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import hmac
 import logging
 import time
 from collections import defaultdict
@@ -291,15 +290,13 @@ async def keepalive_loop(url: str, interval_seconds: float) -> None:
             await asyncio.sleep(interval_seconds)
 
 
-class ApiKeyMiddleware(BaseHTTPMiddleware):
+class PublicMcpMiddleware(BaseHTTPMiddleware):
     def __init__(
         self,
         app,
-        settings: Settings,
         limiter: RateLimiter,
     ) -> None:
         super().__init__(app)
-        self.settings = settings
         self.limiter = limiter
 
     async def dispatch(self, request: Request, call_next):
@@ -309,29 +306,6 @@ class ApiKeyMiddleware(BaseHTTPMiddleware):
         path = request.url.path
 
         if path.startswith("/mcp"):
-            supplied = request.headers.get("x-api-key")
-            authorization = request.headers.get("authorization", "")
-            bearer = authorization.removeprefix("Bearer ").strip()
-            api_key = supplied or bearer
-            if not self.settings.mcp_api_key:
-                response = _error(
-                    "AUTH_NOT_CONFIGURED",
-                    "MCP_API_KEY is not configured",
-                    503,
-                )
-                response.headers["X-Request-ID"] = request_id
-                return response
-            if not api_key or not hmac.compare_digest(
-                api_key, self.settings.mcp_api_key
-            ):
-                response = _error(
-                    "UNAUTHORIZED",
-                    "A valid API key is required",
-                    401,
-                )
-                response.headers["X-Request-ID"] = request_id
-                return response
-
             if not self.limiter.allowed(
                 request.client.host if request.client else "unknown"
             ):
@@ -391,8 +365,7 @@ def create_app(service: StockAnalysisService, settings: Settings):
 
     app.router.lifespan_context = combined_lifespan
     app.add_middleware(
-        ApiKeyMiddleware,
-        settings=settings,
+        PublicMcpMiddleware,
         limiter=RateLimiter(settings.rate_limit_per_minute),
     )
     return app

@@ -7,7 +7,6 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    mcp_api_key: str = ""
     firebase_service_account_base64: str = ""
     firebase_service_account_file: str = ""
     firebase_project_id: str = ""
