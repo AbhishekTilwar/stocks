@@ -1,0 +1,78 @@
+{
+  "indexes": [
+    {
+      "collectionGroup": "stocks",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "enabled", "order": "ASCENDING"},
+        {"fieldPath": "updated_at", "order": "DESCENDING"}
+      ]
+    },
+    {
+      "collectionGroup": "predictions",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "stock_id", "order": "ASCENDING"},
+        {"fieldPath": "analysis_timestamp", "order": "DESCENDING"}
+      ]
+    },
+    {
+      "collectionGroup": "predictions",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "status", "order": "ASCENDING"},
+        {"fieldPath": "analysis_timestamp", "order": "DESCENDING"}
+      ]
+    },
+    {
+      "collectionGroup": "predictions",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "analysis_date", "order": "ASCENDING"},
+        {"fieldPath": "analysis_timestamp", "order": "DESCENDING"}
+      ]
+    },
+    {
+      "collectionGroup": "reassessments",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "original_prediction_id", "order": "ASCENDING"},
+        {"fieldPath": "reassessment_timestamp", "order": "DESCENDING"}
+      ]
+    },
+    {
+      "collectionGroup": "market_snapshots",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "stock_id", "order": "ASCENDING"},
+        {"fieldPath": "timestamp", "order": "DESCENDING"}
+      ]
+    },
+    {
+      "collectionGroup": "evaluations",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "stock_id", "order": "ASCENDING"},
+        {"fieldPath": "actual_timestamp", "order": "DESCENDING"}
+      ]
+    },
+    {
+      "collectionGroup": "evaluations",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "prediction_horizon", "order": "ASCENDING"},
+        {"fieldPath": "actual_timestamp", "order": "DESCENDING"}
+      ]
+    },
+    {
+      "collectionGroup": "evaluations",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "stock_id", "order": "ASCENDING"},
+        {"fieldPath": "prediction_horizon", "order": "ASCENDING"},
+        {"fieldPath": "actual_timestamp", "order": "DESCENDING"}
+      ]
+    }
+  ],
+  "fieldOverrides": []
+}
