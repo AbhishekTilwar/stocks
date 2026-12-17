@@ -93,7 +93,6 @@ def _tool_call(function):
 
 def create_mcp_server(
     service: StockAnalysisService,
-    allowed_hosts: list[str] | None = None,
 ) -> FastMCP:
     mcp = FastMCP(
         "Stock Analysis MCP",
@@ -104,8 +103,7 @@ def create_mcp_server(
         stateless_http=True,
         json_response=True,
         transport_security=TransportSecuritySettings(
-            enable_dns_rebinding_protection=True,
-            allowed_hosts=allowed_hosts or ["localhost", "127.0.0.1"],
+            enable_dns_rebinding_protection=False,
         ),
     )
 
@@ -332,12 +330,7 @@ class PublicMcpMiddleware(BaseHTTPMiddleware):
 
 
 def create_app(service: StockAnalysisService, settings: Settings):
-    allowed_hosts = [
-        host.strip()
-        for host in settings.mcp_allowed_hosts.split(",")
-        if host.strip()
-    ]
-    mcp = create_mcp_server(service, allowed_hosts)
+    mcp = create_mcp_server(service)
     app = mcp.streamable_http_app()
     original_lifespan = app.router.lifespan_context
     keepalive_target = _keepalive_target(settings)

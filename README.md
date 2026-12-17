@@ -54,7 +54,6 @@ repository and do not contact Firestore.
 | `FIREBASE_PROJECT_ID` | Yes | Google Cloud project |
 | `FIREBASE_SERVICE_ACCOUNT_BASE64` | Render | Base64-encoded service-account JSON |
 | `FIREBASE_SERVICE_ACCOUNT_FILE` | Local | Path to a service-account JSON file |
-| `MCP_ALLOWED_HOSTS` | Yes | Comma-separated exact Host values, including Render host |
 | `KEEPALIVE_URL` | No | Optional full `/health` URL override |
 | `KEEPALIVE_INTERVAL_SECONDS` | No | In-process ping interval; default 5 |
 | `RATE_LIMIT_PER_MINUTE` | No | MCP requests per minute per client |
@@ -105,12 +104,9 @@ The repository definition is in `firestore.indexes.json`.
 ## Render deployment
 
 1. Create a Render Blueprint from `render.yaml`.
-2. Set `FIREBASE_PROJECT_ID`, `FIREBASE_SERVICE_ACCOUNT_BASE64`, and
-   `MCP_ALLOWED_HOSTS`.
-3. Set `MCP_ALLOWED_HOSTS` to the exact Render hostname, for example
-   `stock-analysis-mcp.onrender.com`.
-4. Deploy and verify `/health`.
-5. The MCP endpoint is `https://<render-host>/mcp`.
+2. Set `FIREBASE_PROJECT_ID` and `FIREBASE_SERVICE_ACCOUNT_BASE64`.
+3. Deploy and verify `/health`.
+4. The MCP endpoint is `https://<render-host>/mcp`.
 
 No deployment is claimed by this repository. After deploying, run:
 

@@ -14,7 +14,7 @@ class FailingRepository(MemoryRepository):
 def test_health_and_mcp_are_public() -> None:
     app = create_app(
         StockAnalysisService(MemoryRepository()),
-        Settings(mcp_allowed_hosts="testserver"),
+        Settings(),
     )
     with TestClient(app) as client:
         health = client.get("/health")
@@ -64,7 +64,7 @@ def test_health_and_mcp_are_public() -> None:
 def test_firestore_failure_is_reported_without_details() -> None:
     app = create_app(
         StockAnalysisService(FailingRepository()),
-        Settings(mcp_allowed_hosts="testserver"),
+        Settings(),
     )
     with TestClient(app) as client:
         response = client.get("/health")
@@ -76,7 +76,6 @@ def test_mcp_rate_limit_applies_without_authentication() -> None:
     app = create_app(
         StockAnalysisService(MemoryRepository()),
         Settings(
-            mcp_allowed_hosts="testserver",
             rate_limit_per_minute=1,
         ),
     )

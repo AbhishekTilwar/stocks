@@ -12,8 +12,6 @@ services:
         sync: false
       - key: FIREBASE_SERVICE_ACCOUNT_BASE64
         sync: false
-      - key: MCP_ALLOWED_HOSTS
-        sync: false
       - key: KEEPALIVE_INTERVAL_SECONDS
         value: "5"
       - key: LOG_LEVEL
