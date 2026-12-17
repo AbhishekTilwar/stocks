@@ -101,6 +101,10 @@ firebase deploy --only firestore:indexes --project <project-id>
 
 The repository definition is in `firestore.indexes.json`.
 
+The Firebase CLI configuration is in `firebase.json`. When deploying with a
+service account, set `GOOGLE_APPLICATION_CREDENTIALS` to the JSON file path
+and run the command above.
+
 ## Render deployment
 
 1. Create a Render Blueprint from `render.yaml`.

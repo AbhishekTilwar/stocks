@@ -50,3 +50,9 @@ def test_firestore_indexes_cover_dashboard_and_search_queries() -> None:
     assert ("enabled", "updated_at") in field_sets
     assert ("exchange", "updated_at") in field_sets
     assert ("enabled", "exchange", "updated_at") in field_sets
+
+
+def test_firebase_cli_references_firestore_indexes() -> None:
+    root = Path(__file__).parents[1]
+    firebase_config = json.loads((root / "firebase.json").read_text())
+    assert firebase_config["firestore"]["indexes"] == "firestore.indexes.json"
