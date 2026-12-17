@@ -53,8 +53,8 @@ repository and do not contact Firestore.
 | --- | --- | --- |
 | `MCP_API_KEY` | Yes | Secret used by `X-API-Key` or `Authorization: Bearer` |
 | `FIREBASE_PROJECT_ID` | Yes | Google Cloud project |
-| `FIREBASE_CREDENTIALS_JSON` | One credential method | Full service-account JSON as a Render secret |
-| `GOOGLE_APPLICATION_CREDENTIALS` | One credential method | Local path to service-account JSON |
+| `FIREBASE_SERVICE_ACCOUNT_BASE64` | Render | Base64-encoded service-account JSON |
+| `FIREBASE_SERVICE_ACCOUNT_FILE` | Local | Path to a service-account JSON file |
 | `MCP_ALLOWED_HOSTS` | Yes | Comma-separated exact Host values, including Render host |
 | `KEEPALIVE_URL` | No | Optional full `/health` URL override |
 | `KEEPALIVE_INTERVAL_SECONDS` | No | In-process ping interval; default 5 |
@@ -62,8 +62,22 @@ repository and do not contact Firestore.
 | `LOG_LEVEL` | No | Python logging level |
 | `PORT` | Render sets | HTTP port |
 
-Use either `FIREBASE_CREDENTIALS_JSON` or
-`GOOGLE_APPLICATION_CREDENTIALS`, not both. Never commit credentials.
+For Render, set `FIREBASE_SERVICE_ACCOUNT_BASE64` to the Base64 encoding of the
+complete service-account JSON. The application decodes it and passes the JSON
+object directly to `credentials.Certificate()`. It never uses Application
+Default Credentials.
+
+Generate the Render value locally without printing the credential:
+
+```bash
+base64 -i firebase-service-account.json | tr -d '\n'
+```
+
+Copy the resulting single-line value into the Render environment variable.
+Do not commit the JSON file or paste the Base64 value into source code.
+
+For local development, set `FIREBASE_SERVICE_ACCOUNT_FILE` to a JSON file path.
+Never commit the file or paste its contents into logs.
 
 ## Browser Firebase configuration
 
@@ -79,7 +93,8 @@ security rules; do not put a service-account key in this file.
 2. Create a service account with `Cloud Datastore User` (or the least-privilege
    role required by your organization).
 3. Download the JSON key for local development.
-4. For Render, paste the complete JSON as `FIREBASE_CREDENTIALS_JSON`.
+4. For Render, Base64-encode the complete JSON and set
+   `FIREBASE_SERVICE_ACCOUNT_BASE64`.
 5. Deploy indexes:
 
 ```bash
@@ -92,7 +107,7 @@ The repository definition is in `firestore.indexes.json`.
 
 1. Create a Render Blueprint from `render.yaml`.
 2. Set `MCP_API_KEY`, `FIREBASE_PROJECT_ID`,
-   `FIREBASE_CREDENTIALS_JSON`, and `MCP_ALLOWED_HOSTS`.
+   `FIREBASE_SERVICE_ACCOUNT_BASE64`, and `MCP_ALLOWED_HOSTS`.
 3. Set `MCP_ALLOWED_HOSTS` to the exact Render hostname, for example
    `stock-analysis-mcp.onrender.com`.
 4. Deploy and verify `/health`.

@@ -339,22 +339,17 @@ class MemoryRepository(Repository):
 
 
 class FirestoreRepository(Repository):
-    def __init__(
-        self,
-        project_id: str | None = None,
-        credentials_json: str | None = None,
-    ) -> None:
+    def __init__(self) -> None:
         import firebase_admin
-        from firebase_admin import credentials, firestore
+        from firebase_admin import firestore
 
-        if not firebase_admin._apps:
-            options = {"projectId": project_id} if project_id else None
-            if credentials_json:
-                credential = credentials.Certificate(json.loads(credentials_json))
-            else:
-                credential = credentials.ApplicationDefault()
-            firebase_admin.initialize_app(credential, options=options)
-        self._db = firestore.client()
+        try:
+            app = firebase_admin.get_app()
+        except ValueError as exc:
+            raise RepositoryError(
+                "Firebase Admin SDK is not initialized"
+            ) from exc
+        self._db = firestore.client(app=app)
 
     def ping(self) -> bool:
         self._db.collection("system_config").document("_health").get()

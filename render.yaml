@@ -12,7 +12,7 @@ services:
         sync: false
       - key: FIREBASE_PROJECT_ID
         sync: false
-      - key: FIREBASE_CREDENTIALS_JSON
+      - key: FIREBASE_SERVICE_ACCOUNT_BASE64
         sync: false
       - key: MCP_ALLOWED_HOSTS
         sync: false

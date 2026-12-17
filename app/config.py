@@ -8,8 +8,8 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     mcp_api_key: str = ""
-    google_application_credentials: str = ""
-    firebase_credentials_json: str = ""
+    firebase_service_account_base64: str = ""
+    firebase_service_account_file: str = ""
     firebase_project_id: str = ""
     port: int = 10000
     log_level: str = "INFO"

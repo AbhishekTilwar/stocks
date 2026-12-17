@@ -1,16 +1,15 @@
 import json
 
 from app.config import get_settings
+from app.firebase import initialize_firebase
 from app.models import StockCreate
 from app.repository import FirestoreRepository
 from app.services import StockAnalysisService
 
 
 settings = get_settings()
-repository = FirestoreRepository(
-    project_id=settings.firebase_project_id or None,
-    credentials_json=settings.firebase_credentials_json or None,
-)
+initialize_firebase(settings)
+repository = FirestoreRepository()
 service = StockAnalysisService(repository)
 result = service.add_stock(
     StockCreate(
