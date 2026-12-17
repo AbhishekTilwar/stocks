@@ -10,6 +10,10 @@ from uuid import uuid4
 
 import httpx
 from mcp.server.fastmcp import FastMCP
+from mcp.server.auth.settings import (
+    AuthSettings,
+    ClientRegistrationOptions,
+)
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
@@ -38,6 +42,7 @@ from app.models import (
     StockSearch,
     StockUpdate,
 )
+from app.oauth import OAuthProvider
 from app.repository import RepositoryError
 from app.services import (
     DuplicateError,
@@ -93,7 +98,10 @@ def _tool_call(function):
 
 
 def create_mcp_server(
-    service: StockAnalysisService, allowed_hosts: list[str] | None = None
+    service: StockAnalysisService,
+    allowed_hosts: list[str] | None = None,
+    oauth_provider: OAuthProvider | None = None,
+    auth_settings: AuthSettings | None = None,
 ) -> FastMCP:
     mcp = FastMCP(
         "Stock Analysis MCP",
@@ -103,6 +111,8 @@ def create_mcp_server(
         ),
         stateless_http=True,
         json_response=True,
+        auth_server_provider=oauth_provider,
+        auth=auth_settings,
         transport_security=TransportSecuritySettings(
             enable_dns_rebinding_protection=True,
             allowed_hosts=allowed_hosts or ["localhost", "127.0.0.1"],
@@ -291,10 +301,17 @@ async def keepalive_loop(url: str, interval_seconds: float) -> None:
 
 
 class ApiKeyMiddleware(BaseHTTPMiddleware):
-    def __init__(self, app, settings: Settings, limiter: RateLimiter) -> None:
+    def __init__(
+        self,
+        app,
+        settings: Settings,
+        limiter: RateLimiter,
+        oauth_enabled: bool,
+    ) -> None:
         super().__init__(app)
         self.settings = settings
         self.limiter = limiter
+        self.oauth_enabled = oauth_enabled
 
     async def dispatch(self, request: Request, call_next):
         request_id = str(uuid4())
@@ -304,34 +321,38 @@ class ApiKeyMiddleware(BaseHTTPMiddleware):
 
         if path.startswith("/mcp"):
             supplied = request.headers.get("x-api-key")
-            authorization = request.headers.get("authorization", "")
-            bearer = authorization.removeprefix("Bearer ").strip()
-            if not self.settings.mcp_api_key:
-                response = _error(
-                    "AUTH_NOT_CONFIGURED",
-                    "MCP_API_KEY is not configured",
-                    503,
-                )
-            elif not (
-                (
-                    supplied
-                    and hmac.compare_digest(
-                        supplied, self.settings.mcp_api_key
+            if supplied:
+                if not self.settings.mcp_api_key or not hmac.compare_digest(
+                    supplied, self.settings.mcp_api_key
+                ):
+                    response = _error(
+                        "UNAUTHORIZED",
+                        "A valid API key is required",
+                        401,
                     )
+                    response.headers["X-Request-ID"] = request_id
+                    return response
+                headers = [
+                    (key, value)
+                    for key, value in request.scope["headers"]
+                    if key.lower() != b"authorization"
+                ]
+                headers.append(
+                    (b"authorization", f"Bearer {supplied}".encode())
                 )
-                or (
-                    bearer
-                    and hmac.compare_digest(
-                        bearer, self.settings.mcp_api_key
-                    )
-                )
+                request.scope["headers"] = headers
+            elif not self.oauth_enabled and not request.headers.get(
+                "authorization"
             ):
                 response = _error(
                     "UNAUTHORIZED",
                     "A valid API key is required",
                     401,
                 )
-            elif not self.limiter.allowed(
+                response.headers["X-Request-ID"] = request_id
+                return response
+
+            if not self.limiter.allowed(
                 request.client.host if request.client else "unknown"
             ):
                 response = _error(
@@ -362,7 +383,38 @@ def create_app(service: StockAnalysisService, settings: Settings):
         for host in settings.mcp_allowed_hosts.split(",")
         if host.strip()
     ]
-    mcp = create_mcp_server(service, allowed_hosts)
+    oauth_provider = None
+    auth_settings = None
+    if settings.render_external_url:
+        public_url = settings.render_external_url.rstrip("/")
+        mcp_url = f"{public_url}/mcp"
+        oauth_provider = OAuthProvider(
+            resource_url=mcp_url,
+            api_key=settings.mcp_api_key,
+            client_id=settings.oauth_client_id,
+            client_secret=(
+                settings.oauth_client_secret or settings.mcp_api_key
+            ),
+            allowed_redirect_uri=settings.oauth_allowed_redirect_uri,
+        )
+        auth_settings = AuthSettings(
+            issuer_url=public_url,
+            resource_server_url=mcp_url,
+            validate_token_resource=True,
+            required_scopes=["mcp"],
+            client_registration_options=ClientRegistrationOptions(
+                enabled=False,
+                valid_scopes=["mcp"],
+                default_scopes=["mcp"],
+            ),
+        )
+
+    mcp = create_mcp_server(
+        service,
+        allowed_hosts,
+        oauth_provider,
+        auth_settings,
+    )
     app = mcp.streamable_http_app()
     original_lifespan = app.router.lifespan_context
     keepalive_target = _keepalive_target(settings)
@@ -393,5 +445,6 @@ def create_app(service: StockAnalysisService, settings: Settings):
         ApiKeyMiddleware,
         settings=settings,
         limiter=RateLimiter(settings.rate_limit_per_minute),
+        oauth_enabled=auth_settings is not None,
     )
     return app

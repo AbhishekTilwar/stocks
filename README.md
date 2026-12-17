@@ -51,13 +51,17 @@ repository and do not contact Firestore.
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
-| `MCP_API_KEY` | Yes | Secret used by `X-API-Key` or `Authorization: Bearer` |
+| `MCP_API_KEY` | Yes | API key and OAuth client secret |
 | `FIREBASE_PROJECT_ID` | Yes | Google Cloud project |
 | `FIREBASE_SERVICE_ACCOUNT_BASE64` | Render | Base64-encoded service-account JSON |
 | `FIREBASE_SERVICE_ACCOUNT_FILE` | Local | Path to a service-account JSON file |
 | `MCP_ALLOWED_HOSTS` | Yes | Comma-separated exact Host values, including Render host |
+| `RENDER_EXTERNAL_URL` | Render sets | Public base URL used for OAuth metadata |
 | `KEEPALIVE_URL` | No | Optional full `/health` URL override |
 | `KEEPALIVE_INTERVAL_SECONDS` | No | In-process ping interval; default 5 |
+| `OAUTH_CLIENT_ID` | No | Static OAuth client ID; default `chatgpt-mcp` |
+| `OAUTH_CLIENT_SECRET` | No | OAuth client secret override |
+| `OAUTH_ALLOWED_REDIRECT_URI` | No | Exact ChatGPT callback URI |
 | `RATE_LIMIT_PER_MINUTE` | No | MCP requests per minute per client |
 | `LOG_LEVEL` | No | Python logging level |
 | `PORT` | Render sets | HTTP port |
@@ -124,19 +128,51 @@ The script prints status only and never prints the API key.
 
 ## ChatGPT MCP connection
 
-Use the deployed base URL plus `/mcp`. If the connector supports custom headers:
+ChatGPT MCP connectors use OAuth discovery and do not support arbitrary
+custom headers such as `X-API-Key`. The current connector reports OAuth discovery
+failure when protected-resource metadata is absent.
+
+Use the MCP endpoint:
 
 ```json
 {
-  "url": "https://<render-host>/mcp",
-  "headers": {
-    "X-API-Key": "<mcp-api-key>"
-  }
+  "url": "https://stocks-ukii.onrender.com/mcp"
 }
 ```
 
-`Authorization: Bearer <mcp-api-key>` is also accepted. The server uses
-Streamable HTTP and requires `Accept: application/json, text/event-stream`.
+For manual OAuth settings, use:
+
+| Setting | Value |
+| --- | --- |
+| Authorization server URL | `https://stocks-ukii.onrender.com` |
+| Authorization endpoint | `https://stocks-ukii.onrender.com/authorize` |
+| Token endpoint | `https://stocks-ukii.onrender.com/token` |
+| Client ID | `chatgpt-mcp` |
+| Client secret | `OAUTH_CLIENT_SECRET`, or `MCP_API_KEY` when unset |
+| Redirect URI | `https://chatgpt.com/connector/oauth/callback` |
+| Scope | `mcp` |
+| PKCE | S256 |
+
+OAuth discovery URLs:
+
+```text
+https://stocks-ukii.onrender.com/.well-known/oauth-authorization-server
+https://stocks-ukii.onrender.com/.well-known/oauth-protected-resource/mcp
+```
+
+The server uses authorization-code flow with PKCE, refresh tokens, resource
+binding, and a static ChatGPT OAuth client. Dynamic client registration is
+disabled so that arbitrary clients cannot obtain tokens.
+
+Direct MCP clients that support custom headers may continue to use:
+
+```text
+X-API-Key: <mcp-api-key>
+Authorization: Bearer <mcp-api-key>
+```
+
+The server uses Streamable HTTP and requires
+`Accept: application/json, text/event-stream`.
 
 ## Example tool calls
 

@@ -8,6 +8,11 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     mcp_api_key: str = ""
+    oauth_client_id: str = "chatgpt-mcp"
+    oauth_client_secret: str = ""
+    oauth_allowed_redirect_uri: str = (
+        "https://chatgpt.com/connector/oauth/callback"
+    )
     firebase_service_account_base64: str = ""
     firebase_service_account_file: str = ""
     firebase_project_id: str = ""
