@@ -10,10 +10,6 @@ services:
     envVars:
       - key: MCP_API_KEY
         sync: false
-      - key: OAUTH_CLIENT_ID
-        value: chatgpt-mcp
-      - key: OAUTH_ALLOWED_REDIRECT_URI
-        value: https://chatgpt.com/connector/oauth/callback
       - key: FIREBASE_PROJECT_ID
         sync: false
       - key: FIREBASE_SERVICE_ACCOUNT_BASE64
