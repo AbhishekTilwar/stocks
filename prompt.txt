@@ -1,0 +1,6 @@
+Open predictions
+cards are too big and cards keep only latest one for that stock
+
+also delete options for row entries
+
+add https://mcp.kite.trade/mcp this mcp in our bakend and so that we can update the latest price in the dashoard when clicking on upate button what updates all to latest price
