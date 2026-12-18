@@ -17,19 +17,28 @@ import {
 } from "recharts";
 import { dashboardApi } from "./api";
 import {
+  decisionTone,
+  describeStopGap,
+  describeTargetGap,
+  directionArrow,
   formatIST,
   formatPercent,
   formatPrice,
+  formatShortDate,
   outcomeLabel,
   outcomeTone,
+  priceProgress,
 } from "./utils";
 
 const CHART_COLORS = ["#16a34a", "#dc2626", "#2563eb", "#d97706", "#7c3aed"];
 
-function MetricCard({ label, value, detail, tone = "default" }) {
+function MetricCard({ label, value, detail, tone = "default", indicator }) {
   return (
     <article className={`metric-card ${tone}`}>
-      <span>{label}</span>
+      <div className="metric-header">
+        <span>{label}</span>
+        {indicator && <span className={`metric-dot ${tone}`} aria-hidden="true" />}
+      </div>
       <strong>{value}</strong>
       {detail && <small>{detail}</small>}
     </article>
@@ -40,10 +49,13 @@ function EmptyState({ message }) {
   return <div className="empty-state">{message}</div>;
 }
 
-function ChartCard({ title, children }) {
+function ChartCard({ title, subtitle, children }) {
   return (
     <article className="chart-card">
-      <h3>{title}</h3>
+      <div className="chart-card-header">
+        <h3>{title}</h3>
+        {subtitle && <p>{subtitle}</p>}
+      </div>
       {children}
     </article>
   );
@@ -74,10 +86,12 @@ function TargetStopChart({ metrics }) {
     {
       name: "Target",
       rate: metrics?.target_achievement_rate_percentage ?? 0,
+      fill: "#16a34a",
     },
     {
       name: "Stop-loss",
       rate: metrics?.stop_loss_rate_percentage ?? 0,
+      fill: "#dc2626",
     },
   ];
   return (
@@ -87,7 +101,11 @@ function TargetStopChart({ metrics }) {
         <XAxis dataKey="name" />
         <YAxis unit="%" />
         <Tooltip formatter={(value) => formatPercent(value)} />
-        <Bar dataKey="rate" fill="#2563eb" />
+        <Bar dataKey="rate" radius={[6, 6, 0, 0]}>
+          {data.map((entry, index) => (
+            <Cell key={index} fill={entry.fill} />
+          ))}
+        </Bar>
       </BarChart>
     </ResponsiveContainer>
   );
@@ -108,12 +126,14 @@ function MonthlyTrend({ data }) {
           dataKey="directional_accuracy_percentage"
           name="Directional accuracy"
           stroke="#2563eb"
+          strokeWidth={2}
         />
         <Line
           type="monotone"
           dataKey="target_achievement_rate_percentage"
           name="Target achievement"
           stroke="#16a34a"
+          strokeWidth={2}
         />
       </LineChart>
     </ResponsiveContainer>
@@ -129,7 +149,7 @@ function PerformanceBars({ data, dataKey, nameKey, title }) {
         <XAxis dataKey={nameKey} />
         <YAxis unit="%" />
         <Tooltip formatter={(value) => formatPercent(value)} />
-        <Bar dataKey={dataKey} name={title} fill="#2563eb" />
+        <Bar dataKey={dataKey} name={title} fill="#2563eb" radius={[6, 6, 0, 0]} />
       </BarChart>
     </ResponsiveContainer>
   );
@@ -166,11 +186,9 @@ function PredictionDetails({ item, onClose }) {
     <div className="drawer-backdrop" onMouseDown={onClose}>
       <aside className="drawer" onMouseDown={(event) => event.stopPropagation()}>
         <button className="close-button" onClick={onClose} aria-label="Close">
-          x
+          ✕
         </button>
-        <h2>
-          {prediction.trading_symbol} prediction details
-        </h2>
+        <h2>{prediction.trading_symbol} prediction details</h2>
         {error && <div className="error-banner">{error}</div>}
         <div className="detail-grid">
           <span>Prediction date</span>
@@ -178,7 +196,10 @@ function PredictionDetails({ item, onClose }) {
           <span>Decision</span>
           <strong>{prediction.decision}</strong>
           <span>Predicted direction</span>
-          <strong>{prediction.expected_direction}</strong>
+          <strong>
+            {directionArrow(prediction.expected_direction)}{" "}
+            {prediction.expected_direction}
+          </strong>
           <span>Reference price</span>
           <strong>{formatPrice(prediction.reference_price)}</strong>
           <span>Entry</span>
@@ -237,9 +258,8 @@ function PredictionDetails({ item, onClose }) {
           <h3>Evaluation explanation</h3>
           <p>{evaluation?.reasoning || "No evaluation is available yet."}</p>
           <p className="muted">
-            Data quality: {evaluation?.data_quality || "Unknown"}.
-            {" "}
-            Method: {evaluation?.evaluation_method || "Unknown"}.
+            Data quality: {evaluation?.data_quality || "Unknown"}. Method:{" "}
+            {evaluation?.evaluation_method || "Unknown"}.
           </p>
         </section>
         {detail?.timeline?.length > 1 && (
@@ -296,7 +316,7 @@ function PredictionTable({ items, onOpen }) {
       <div className="panel-heading">
         <div>
           <h2>Prediction history</h2>
-          <p>Verified backend evaluation records.</p>
+          <p>Click any row to inspect reasoning, price levels, and evaluation timeline.</p>
         </div>
         <div className="filters">
           <input
@@ -359,8 +379,17 @@ function PredictionTable({ items, onOpen }) {
                   </td>
                   <td>{formatIST(prediction.analysis_timestamp)}</td>
                   <td>{formatPrice(prediction.reference_price)}</td>
-                  <td>{prediction.decision}</td>
-                  <td>{prediction.expected_direction}</td>
+                  <td>
+                    <span className={`pill ${decisionTone(prediction.decision)}`}>
+                      {prediction.decision}
+                    </span>
+                  </td>
+                  <td>
+                    <span className="direction-chip">
+                      {directionArrow(prediction.expected_direction)}{" "}
+                      {prediction.expected_direction}
+                    </span>
+                  </td>
                   <td>{formatPrice(prediction.suggested_entry_price)}</td>
                   <td>{formatPrice(prediction.target_price)}</td>
                   <td>{formatPrice(prediction.stop_loss)}</td>
@@ -401,16 +430,21 @@ function PredictionTable({ items, onOpen }) {
   );
 }
 
-function OpenPredictions({ items }) {
+function OpenPredictions({ items, onToggleMonitoring, busyStockIds, onOpen }) {
   const open = items.filter(
     (item) => !item.evaluation || item.evaluation.outcome === "OPEN",
   );
+  const activeCount = open.filter((item) => item.monitoring_enabled !== false).length;
+
   return (
     <section className="panel">
       <div className="panel-heading">
         <div>
           <h2>Open predictions</h2>
-          <p>Still monitored; not labeled successful or unsuccessful.</p>
+          <p>
+            Continuous monitoring until you pause a stock. {activeCount} of {open.length}{" "}
+            actively monitored.
+          </p>
         </div>
       </div>
       {!open.length ? (
@@ -419,22 +453,139 @@ function OpenPredictions({ items }) {
         <div className="open-grid">
           {open.map((item) => {
             const prediction = item.prediction;
+            const isMonitoring = item.monitoring_enabled !== false;
+            const isBusy = Boolean(busyStockIds[prediction.stock_id]);
+            const targetGap = describeTargetGap(
+              item.current_price,
+              prediction.target_price,
+              prediction.expected_direction,
+              item.distance_to_target_percentage,
+            );
+            const stopGap = describeStopGap(
+              item.current_price,
+              prediction.stop_loss,
+              prediction.expected_direction,
+              item.distance_to_stop_loss_percentage,
+            );
+            const progress = priceProgress(
+              item.current_price,
+              prediction.stop_loss,
+              prediction.target_price,
+              prediction.expected_direction,
+            );
+
             return (
-              <article key={prediction.prediction_id} className="open-card">
-                <strong>{prediction.trading_symbol}</strong>
-                <span>{prediction.decision} / {prediction.expected_direction}</span>
-                <dl>
-                  <dt>Current</dt>
-                  <dd>{formatPrice(item.current_price)}</dd>
-                  <dt>Target distance</dt>
-                  <dd>{formatPercent(item.distance_to_target_percentage)}</dd>
-                  <dt>Stop distance</dt>
-                  <dd>{formatPercent(item.distance_to_stop_loss_percentage)}</dd>
-                  <dt>Age</dt>
-                  <dd>{item.prediction_age_days} days</dd>
-                  <dt>Remaining</dt>
-                  <dd>{item.remaining_horizon_days} days</dd>
-                </dl>
+              <article
+                key={prediction.prediction_id}
+                className={`open-card ${isMonitoring ? "monitoring" : "paused"}`}
+              >
+                <div className="open-card-top">
+                  <div
+                    className="open-card-title"
+                    onClick={() => onOpen(item)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        onOpen(item);
+                      }
+                    }}
+                  >
+                    <strong>{prediction.trading_symbol}</strong>
+                    <div className="badge-row">
+                      <span className={`pill ${decisionTone(prediction.decision)}`}>
+                        {prediction.decision}
+                      </span>
+                      <span className="pill neutral">
+                        {directionArrow(prediction.expected_direction)}{" "}
+                        {prediction.expected_direction}
+                      </span>
+                      {prediction.prediction_horizon && (
+                        <span className="pill subtle">
+                          {prediction.prediction_horizon}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <span
+                    className={`monitor-pill ${isMonitoring ? "active" : "paused"}`}
+                  >
+                    <span className="monitor-dot" aria-hidden="true" />
+                    {isMonitoring ? "Monitoring" : "Paused"}
+                  </span>
+                </div>
+
+                <div className="price-hero">
+                  <span className="price-label">Current price</span>
+                  <strong className="price-value">
+                    {formatPrice(item.current_price)}
+                  </strong>
+                </div>
+
+                {progress !== null && (
+                  <div className="range-block" aria-label="Price position between stop-loss and target">
+                    <div className="range-labels">
+                      <span>Stop</span>
+                      <span>Target</span>
+                    </div>
+                    <div className="range-track">
+                      <div
+                        className="range-fill"
+                        style={{ width: `${progress}%` }}
+                      />
+                      <div
+                        className="range-marker"
+                        style={{ left: `${progress}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div className="level-list">
+                  <div className="level-row">
+                    <div>
+                      <span className="level-label">Target</span>
+                      <strong className="level-price">
+                        {formatPrice(prediction.target_price)}
+                      </strong>
+                    </div>
+                    <span className={`level-gap ${targetGap.tone}`}>
+                      {targetGap.text}
+                    </span>
+                  </div>
+
+                  <div className="level-row">
+                    <div>
+                      <span className="level-label">Stop-loss</span>
+                      <strong className="level-price">
+                        {formatPrice(prediction.stop_loss)}
+                      </strong>
+                    </div>
+                    <span className={`level-gap ${stopGap.tone}`}>
+                      {stopGap.text}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="open-card-footer">
+                  <span className="started-text">
+                    Since {formatShortDate(prediction.analysis_timestamp)}
+                  </span>
+                  <button
+                    type="button"
+                    className={`toggle-monitor-btn ${isMonitoring ? "pause" : "resume"}`}
+                    disabled={isBusy}
+                    onClick={() =>
+                      onToggleMonitoring(prediction.stock_id, !isMonitoring)
+                    }
+                  >
+                    {isBusy
+                      ? "Saving..."
+                      : isMonitoring
+                        ? "Pause monitoring"
+                        : "Resume monitoring"}
+                  </button>
+                </div>
               </article>
             );
           })}
@@ -447,12 +598,14 @@ function OpenPredictions({ items }) {
 export default function App() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [actionError, setActionError] = useState("");
   const [summary, setSummary] = useState(null);
   const [accuracy, setAccuracy] = useState(null);
   const [stockPerformance, setStockPerformance] = useState([]);
   const [horizonPerformance, setHorizonPerformance] = useState([]);
   const [recent, setRecent] = useState([]);
   const [selected, setSelected] = useState(null);
+  const [busyStockIds, setBusyStockIds] = useState({});
 
   async function load() {
     setLoading(true);
@@ -478,6 +631,25 @@ export default function App() {
     }
   }
 
+  async function handleToggleMonitoring(stockId, enabled) {
+    setActionError("");
+    setBusyStockIds((prev) => ({ ...prev, [stockId]: true }));
+    try {
+      await dashboardApi.setStockMonitoring(stockId, enabled);
+      setRecent((prev) =>
+        prev.map((item) =>
+          item.prediction.stock_id === stockId
+            ? { ...item, monitoring_enabled: enabled }
+            : item,
+        ),
+      );
+    } catch (err) {
+      setActionError(err.message || "Could not update stock monitoring.");
+    } finally {
+      setBusyStockIds((prev) => ({ ...prev, [stockId]: false }));
+    }
+  }
+
   useEffect(() => {
     load();
   }, []);
@@ -499,50 +671,94 @@ export default function App() {
         <div>
           <span className="eyebrow">Stock Agent analytics</span>
           <h1>Prediction performance</h1>
-          <p>Verified Firestore evaluation records. No direct trading.</p>
+          <p>
+            Live Firestore evaluation records with clear price indicators. No direct
+            trading.
+          </p>
         </div>
-        <button onClick={load}>Refresh</button>
+        <div className="topbar-actions">
+          <span className="live-badge">
+            <span className="monitor-dot" aria-hidden="true" />
+            Live monitoring
+          </span>
+          <button onClick={load}>Refresh</button>
+        </div>
       </header>
 
+      {actionError && <div className="error-banner">{actionError}</div>}
+
       <section className="metric-grid">
-        <MetricCard label="Total predictions" value={summary?.total_predictions ?? 0} />
+        <MetricCard
+          label="Total predictions"
+          value={summary?.total_predictions ?? 0}
+          detail="All tracked calls"
+          indicator
+        />
         <MetricCard
           label="Successful targets"
           value={summary?.successful_targets ?? 0}
           detail={`${formatPercent(summary?.target_achievement_rate_percentage)} target rate`}
           tone="success"
+          indicator
         />
         <MetricCard
           label="Stop-loss hit"
           value={summary?.stop_loss_hits ?? 0}
           detail={`${formatPercent(summary?.stop_loss_rate_percentage)} stop-loss rate`}
           tone="danger"
+          indicator
         />
         <MetricCard
           label="Directional accuracy"
           value={formatPercent(summary?.directional_accuracy_percentage)}
-          detail="Separate from target achievement"
+          detail="Right direction called"
           tone="primary"
+          indicator
         />
-        <MetricCard label="Open predictions" value={summary?.open_predictions ?? 0} />
+        <MetricCard
+          label="Open predictions"
+          value={summary?.open_predictions ?? 0}
+          detail="Actively tracked"
+          indicator
+        />
         <MetricCard
           label="Overall evaluated"
           value={summary?.overall_evaluated_predictions ?? 0}
-          detail="Excludes open and ambiguous"
+          detail="Closed outcomes"
+          indicator
         />
       </section>
 
+      <OpenPredictions
+        items={recent}
+        onToggleMonitoring={handleToggleMonitoring}
+        busyStockIds={busyStockIds}
+        onOpen={setSelected}
+      />
+
       <section className="chart-grid">
-        <ChartCard title="Outcome distribution">
+        <ChartCard
+          title="Outcome distribution"
+          subtitle="Breakdown of all evaluated predictions"
+        >
           <OutcomeDistribution distribution={summary?.outcome_distribution} />
         </ChartCard>
-        <ChartCard title="Target achievement vs stop-loss">
+        <ChartCard
+          title="Target achievement vs stop-loss"
+          subtitle="Green targets hit vs red stop-losses hit"
+        >
           <TargetStopChart metrics={summary} />
         </ChartCard>
-        <ChartCard title="Directional accuracy over time">
+        <ChartCard
+          title="Directional accuracy over time"
+          subtitle="Monthly trend of direction and target accuracy"
+        >
           <MonthlyTrend data={accuracy?.monthly_trend} />
         </ChartCard>
-        <ChartCard title="Stock-wise directional accuracy">
+        <ChartCard
+          title="Stock-wise directional accuracy"
+          subtitle="Accuracy grouped by stock symbol"
+        >
           <PerformanceBars
             data={stockPerformance}
             dataKey="directional_accuracy_percentage"
@@ -550,7 +766,10 @@ export default function App() {
             title="Stock accuracy"
           />
         </ChartCard>
-        <ChartCard title="Prediction horizon performance">
+        <ChartCard
+          title="Prediction horizon performance"
+          subtitle="Accuracy across 1 day, 1 week, and 1 month calls"
+        >
           <PerformanceBars
             data={horizonPerformance}
             dataKey="directional_accuracy_percentage"
@@ -558,7 +777,10 @@ export default function App() {
             title="Horizon accuracy"
           />
         </ChartCard>
-        <ChartCard title="Confidence vs actual success">
+        <ChartCard
+          title="Confidence vs actual success"
+          subtitle="How well model confidence aligns with results"
+        >
           <PerformanceBars
             data={accuracy?.confidence_bands}
             dataKey="directional_accuracy_percentage"
@@ -568,7 +790,6 @@ export default function App() {
         </ChartCard>
       </section>
 
-      <OpenPredictions items={recent} />
       <PredictionTable items={recent} onOpen={setSelected} />
 
       {selected && (

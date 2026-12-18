@@ -372,7 +372,7 @@ def create_app(service: StockAnalysisService, settings: Settings):
     app.add_middleware(
         CORSMiddleware,
         allow_origins=origins,
-        allow_methods=["GET", "OPTIONS"],
+        allow_methods=["GET", "POST", "OPTIONS"],
         allow_headers=["*"],
     )
     return app

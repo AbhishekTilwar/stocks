@@ -6,8 +6,8 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from app.dashboard import DashboardService
-from app.models import EvaluationFilterInput
-from app.services import StockAnalysisService
+from app.models import EvaluationFilterInput, StockReference
+from app.services import StockAnalysisService, StockNotFound
 
 
 def _error(status: int, code: str, message: str) -> JSONResponse:
@@ -114,3 +114,29 @@ def register_api_routes(
         request: Request,
     ) -> JSONResponse:
         return JSONResponse(dashboard.recent_predictions())
+
+    @mcp.custom_route(
+        "/api/stocks/{stock_id}/monitoring",
+        methods=["POST"],
+        name="api-stock-monitoring",
+    )
+    async def set_stock_monitoring(request: Request) -> JSONResponse:
+        stock_id = request.path_params["stock_id"]
+        try:
+            body = await request.json()
+        except Exception:
+            return _error(400, "INVALID_JSON", "Request body must be valid JSON")
+        if not isinstance(body, dict) or not isinstance(body.get("enabled"), bool):
+            return _error(
+                422,
+                "INVALID_BODY",
+                "Field 'enabled' must be a boolean",
+            )
+        try:
+            result = service.set_stock_enabled(
+                StockReference(stock_id=stock_id),
+                body["enabled"],
+            )
+        except StockNotFound as exc:
+            return _error(404, "STOCK_NOT_FOUND", str(exc))
+        return JSONResponse(result)

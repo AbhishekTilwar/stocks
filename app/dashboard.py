@@ -485,9 +485,15 @@ class DashboardService:
         recent = []
         now = datetime.now(timezone.utc)
         snapshot_cache: dict[str, float | None] = {}
+        stock_cache: dict[str, bool] = {}
         for prediction in predictions:
             evaluation = latest_evaluations.get(prediction["prediction_id"])
             stock_id = prediction["stock_id"]
+            if stock_id not in stock_cache:
+                stock = self.repository.get_stock(stock_id)
+                stock_cache[stock_id] = (
+                    bool(stock.get("enabled", True)) if stock else True
+                )
             if stock_id not in snapshot_cache:
                 snapshots, _ = self.repository.list_snapshots(
                     stock_id, 1, None
@@ -569,6 +575,7 @@ class DashboardService:
                     ),
                     "remaining_horizon_days": remaining_horizon_days,
                     "entry_price": entry,
+                    "monitoring_enabled": stock_cache[stock_id],
                 }
             )
         return {"success": True, "recent_predictions": recent}

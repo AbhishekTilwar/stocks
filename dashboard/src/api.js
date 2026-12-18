@@ -11,6 +11,19 @@ async function get(path) {
   return response.json();
 }
 
+async function post(path, payload) {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw new Error(body?.error?.message || `Request failed (${response.status})`);
+  }
+  return response.json();
+}
+
 export const dashboardApi = {
   summary: () => get("/api/dashboard/summary"),
   accuracy: () => get("/api/dashboard/accuracy"),
@@ -28,4 +41,6 @@ export const dashboardApi = {
   },
   evaluation: (predictionId) =>
     get(`/api/evaluations/${encodeURIComponent(predictionId)}`),
+  setStockMonitoring: (stockId, enabled) =>
+    post(`/api/stocks/${encodeURIComponent(stockId)}/monitoring`, { enabled }),
 };
