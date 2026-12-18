@@ -88,6 +88,19 @@ class Repository(ABC):
     def save_evaluation(self, data: dict[str, Any], idempotency_key: str | None = None) -> dict[str, Any]: ...
 
     @abstractmethod
+    def get_evaluation_by_prediction(
+        self, prediction_id: str
+    ) -> dict[str, Any] | None: ...
+
+    @abstractmethod
+    def save_evaluation_history(self, data: dict[str, Any]) -> dict[str, Any]: ...
+
+    @abstractmethod
+    def list_evaluation_history(
+        self, prediction_id: str
+    ) -> list[dict[str, Any]]: ...
+
+    @abstractmethod
     def list_evaluations(
         self,
         stock_id: str | None = None,
@@ -144,6 +157,7 @@ class MemoryRepository(Repository):
             "predictions": {},
             "reassessments": {},
             "evaluations": {},
+            "evaluation_history": {},
             "market_snapshots": {},
             "daily_reports": {},
             "idempotency_keys": {},
@@ -315,6 +329,34 @@ class MemoryRepository(Repository):
         self, data: dict[str, Any], idempotency_key: str | None = None
     ) -> dict[str, Any]:
         return self._idempotent("evaluations", data["evaluation_id"], data, idempotency_key)
+
+    def get_evaluation_by_prediction(
+        self, prediction_id: str
+    ) -> dict[str, Any] | None:
+        with self._lock:
+            values = [
+                v for v in self._data["evaluations"].values()
+                if v.get("prediction_id") == prediction_id
+            ]
+            if not values:
+                return None
+            return deepcopy(max(values, key=lambda v: v.get("updated_at", "")))
+
+    def save_evaluation_history(self, data: dict[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            self._data["evaluation_history"][data["history_id"]] = deepcopy(data)
+            return deepcopy(data)
+
+    def list_evaluation_history(
+        self, prediction_id: str
+    ) -> list[dict[str, Any]]:
+        with self._lock:
+            values = [
+                v for v in self._data["evaluation_history"].values()
+                if v.get("prediction_id") == prediction_id
+            ]
+            values.sort(key=lambda v: v.get("created_at", ""))
+            return deepcopy(values)
 
     def list_evaluations(
         self,
@@ -615,6 +657,35 @@ class FirestoreRepository(Repository):
         return self._write_idempotent(
             "evaluations", data["evaluation_id"], data, idempotency_key
         )
+
+    def get_evaluation_by_prediction(
+        self, prediction_id: str
+    ) -> dict[str, Any] | None:
+        documents = (
+            self._db.collection("evaluations")
+            .where("prediction_id", "==", prediction_id)
+            .limit(1)
+            .stream()
+        )
+        first = next(iter(documents), None)
+        return first.to_dict() if first else None
+
+    def save_evaluation_history(self, data: dict[str, Any]) -> dict[str, Any]:
+        self._db.collection("evaluation_history").document(
+            data["history_id"]
+        ).set(data)
+        return data
+
+    def list_evaluation_history(
+        self, prediction_id: str
+    ) -> list[dict[str, Any]]:
+        documents = (
+            self._db.collection("evaluation_history")
+            .where("prediction_id", "==", prediction_id)
+            .order_by("created_at")
+            .stream()
+        )
+        return [document.to_dict() for document in documents]
 
     def list_evaluations(
         self,

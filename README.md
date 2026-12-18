@@ -26,6 +26,7 @@ invents prices or confidence scores.
 | `reassessments` | Midday reassessments linked to predictions |
 | `market_snapshots` | Supplied Kite/ChatGPT market data |
 | `evaluations` | Reproducible prediction outcomes |
+| `evaluation_history` | Immutable audit records for evaluation corrections |
 | `daily_reports` | Generated daily summaries |
 | `system_config` | Future global configuration |
 | `idempotency_keys` | Retry-safe write records |
@@ -273,6 +274,33 @@ starts and stops with the application lifespan.
 - Actual realised return remains `null` because the server does not execute
   trades or receive fills.
 - SIDEWAYS accuracy uses a transparent 1% tolerance.
+
+### Entry-first chronological evaluation
+
+The evaluator sorts supplied candles by timestamp and checks entry activation
+before target or stop-loss levels. A prediction remains `PENDING_ENTRY` until
+its configured entry condition is reached. `WAIT` predictions do not assume a
+position; when no explicit condition is stored, the evaluator infers a
+`AT_OR_ABOVE` or `AT_OR_BELOW` condition only from target/stop placement.
+
+For candle-boundary ordering, a level is considered touched when it falls
+within the candle's high/low range. Entry activation is checked against the
+configured entry price. Target and stop-loss are evaluated only in candles
+with timestamps at or after entry activation. If both levels fall within the
+same post-entry candle, the result is `AMBIGUOUS` and
+`requires_intrabar_data` is set; finer-grained data can be supplied for a
+controlled correction.
+
+Missing candles and non-trading-day context produce `INVALID_DATA`. A
+prediction becomes `NO_ENTRY_EXPIRED` only
+when its configured horizon ends without entry activation. Existing evaluation
+records are backward-compatible: records without `evaluation_status` are
+read using their legacy `outcome`.
+
+The `evaluate_prediction` tool returns `action` as `created`, `updated`, or
+`unchanged`. Repeated identical evaluations are idempotent. A confirmed
+terminal result is protected unless `allow_correction` is true; corrections
+are written to `evaluation_history`.
 
 ## Tests
 

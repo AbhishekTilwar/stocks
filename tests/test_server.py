@@ -66,7 +66,13 @@ def test_health_and_mcp_are_public() -> None:
         tool_names = {
             tool["name"] for tool in tools.json()["result"]["tools"]
         }
-        assert {"add_stock", "save_prediction", "evaluate_prediction"} <= (
+        assert {
+            "add_stock",
+            "save_prediction",
+            "evaluate_prediction",
+            "get_evaluation_history",
+            "get_accuracy_report",
+        } <= (
             tool_names
         )
 

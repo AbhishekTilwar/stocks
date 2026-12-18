@@ -20,6 +20,7 @@ from app.api import register_api_routes
 from app.models import (
     DailyReportInput,
     EvaluateStockInput,
+    EvaluationHistoryInput,
     EvaluationInput,
     PerformanceInput,
     PredictionCreate,
@@ -186,6 +187,10 @@ def create_mcp_server(
     @mcp.tool(name="evaluate_stock_predictions")
     def evaluate_stock_predictions(request: EvaluateStockInput) -> dict:
         return _tool_call(lambda: service.evaluate_stock_predictions(request))
+
+    @mcp.tool(name="get_evaluation_history")
+    def get_evaluation_history(request: EvaluationHistoryInput) -> dict:
+        return _tool_call(lambda: service.get_evaluation_history(request))
 
     @mcp.tool(name="get_stock_performance")
     def get_stock_performance(request: PerformanceInput) -> dict:

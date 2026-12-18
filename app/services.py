@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import hashlib
+import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
@@ -8,6 +10,7 @@ from uuid import uuid4
 from app.models import (
     DailyReportInput,
     EvaluateStockInput,
+    EvaluationHistoryInput,
     EvaluationInput,
     PerformanceInput,
     PredictionCreate,
@@ -28,6 +31,9 @@ from app.models import (
     StockUpdate,
 )
 from app.repository import ConflictError, Repository
+
+
+LOGGER = logging.getLogger("stock_analysis_mcp")
 
 
 class ServiceError(Exception):
@@ -134,6 +140,37 @@ def _performance_summary(evaluations: list[dict[str, Any]]) -> dict[str, Any]:
         for v in evaluations
         if v.get("hypothetical_trading_return_percentage") is not None
     ]
+    statuses = [
+        v.get("evaluation_status", v.get("outcome"))
+        for v in evaluations
+    ]
+    target_hits = sum(1 for status in statuses if status == "TARGET_HIT")
+    stop_hits = sum(1 for status in statuses if status == "STOP_LOSS_HIT")
+    completed = target_hits + stop_hits
+    by_symbol: dict[str, dict[str, int]] = {}
+    by_horizon: dict[str, dict[str, int]] = {}
+    by_confidence: dict[str, dict[str, int]] = {}
+    for evaluation in evaluations:
+        symbol = evaluation.get("symbol", evaluation.get("stock_symbol", "UNKNOWN"))
+        horizon = evaluation.get("prediction_horizon", "UNKNOWN")
+        confidence = evaluation.get("confidence_score")
+        confidence_band = (
+            "0-49" if confidence is not None and confidence < 50
+            else "50-74" if confidence is not None and confidence < 75
+            else "75-100" if confidence is not None
+            else "UNKNOWN"
+        )
+        for grouping, key in (
+            (by_symbol, symbol),
+            (by_horizon, horizon),
+            (by_confidence, confidence_band),
+        ):
+            counts = grouping.setdefault(key, {"target_hits": 0, "stop_loss_hits": 0})
+            status = evaluation.get(
+                "evaluation_status", evaluation.get("outcome")
+            )
+            counts["target_hits"] += status == "TARGET_HIT"
+            counts["stop_loss_hits"] += status == "STOP_LOSS_HIT"
     return {
         "evaluation_count": len(evaluations),
         "directional_accuracy_percentage": round(
@@ -162,6 +199,23 @@ def _performance_summary(evaluations: list[dict[str, Any]]) -> dict[str, Any]:
         else None,
         "actual_realised_return_percentage": None,
         "actual_realised_return_basis": "NOT_SUPPLIED",
+        "total_predictions": len(evaluations),
+        "entry_triggered_predictions": sum(
+            1 for v in evaluations if v.get("entry_triggered") is True
+        ),
+        "pending_entry_predictions": statuses.count("PENDING_ENTRY"),
+        "target_hits": target_hits,
+        "stop_loss_hits": stop_hits,
+        "no_entry_expiries": statuses.count("NO_ENTRY_EXPIRED"),
+        "ambiguous_evaluations": statuses.count("AMBIGUOUS"),
+        "invalid_data_evaluations": statuses.count("INVALID_DATA"),
+        "win_rate_percentage": round(target_hits / completed * 100, 2)
+        if completed else None,
+        "target_hit_rate_percentage": round(target_hits / completed * 100, 2)
+        if completed else None,
+        "accuracy_by_symbol": by_symbol,
+        "accuracy_by_prediction_timeframe": by_horizon,
+        "accuracy_by_confidence_range": by_confidence,
     }
 
 
@@ -452,292 +506,366 @@ class StockAnalysisService:
         prediction = _prediction_or_raise(
             self.repository, str(request.prediction_id)
         )
-        reference = prediction["reference_price"]
-        actual = request.actual_price
+        existing = self.repository.get_evaluation_by_prediction(
+            str(request.prediction_id)
+        )
+        fingerprint = hashlib.sha256(
+            json.dumps(
+                request.model_dump(mode="json"),
+                sort_keys=True,
+                default=str,
+            ).encode()
+        ).hexdigest()
+        terminal = {
+            "TARGET_HIT",
+            "STOP_LOSS_HIT",
+            "NO_ENTRY_EXPIRED",
+            "AMBIGUOUS",
+            "INVALID_DATA",
+            "CANCELLED",
+        }
+        if (
+            existing
+            and existing.get("request_fingerprint") == fingerprint
+            and existing.get("evaluation_version") == 2
+        ):
+            return {**existing, "_action": "unchanged"}
+        if (
+            existing
+            and existing.get(
+                "evaluation_status", existing.get("outcome")
+            ) in terminal
+            and not request.allow_correction
+        ):
+            return {**existing, "_action": "unchanged"}
+
         actual_timestamp = _utc(request.actual_timestamp)
         prediction_timestamp = _utc(
             datetime.fromisoformat(prediction["analysis_timestamp"])
         )
-        movement = round(actual - reference, 6)
-        movement_pct = _percentage_change(actual, reference)
-        predicted_direction = prediction["expected_direction"]
-        actual_direction = _actual_direction(actual, reference)
-        direction_correct = actual_direction == predicted_direction
-
+        horizon_end = _horizon_end(
+            prediction_timestamp, prediction["prediction_horizon"]
+        )
         bars = []
         for bar in request.market_bars:
             dumped = _ohlc_dump(bar)
-            bar_timestamp = _utc(datetime.fromisoformat(dumped["timestamp"]))
-            if prediction_timestamp <= bar_timestamp <= actual_timestamp:
+            timestamp = _utc(datetime.fromisoformat(dumped["timestamp"]))
+            if prediction_timestamp < timestamp <= min(
+                actual_timestamp, horizon_end
+            ):
                 bars.append(dumped)
         if request.actual_ohlc:
             dumped = _ohlc_dump(request.actual_ohlc)
-            bar_timestamp = _utc(datetime.fromisoformat(dumped["timestamp"]))
-            if prediction_timestamp <= bar_timestamp <= actual_timestamp:
+            timestamp = _utc(datetime.fromisoformat(dumped["timestamp"]))
+            if prediction_timestamp < timestamp <= min(
+                actual_timestamp, horizon_end
+            ):
                 bars.append(dumped)
         bars.sort(key=lambda item: item["timestamp"])
 
-        target = prediction.get("target_price")
-        stop = prediction.get("stop_loss")
-        target_hit: bool | None = None
-        stop_loss_hit: bool | None = None
-        hit_ordering_reliable = False
-        ambiguous_level_touch = False
-        target_time: str | None = None
-        stop_time: str | None = None
-        if bars and target is not None and stop is not None:
-            target_times = []
-            stop_times = []
-            for bar in bars:
-                if predicted_direction == "UP":
-                    target_touched = bar["high"] >= target
-                    stop_touched = bar["low"] <= stop
-                else:
-                    target_touched = bar["low"] <= target
-                    stop_touched = bar["high"] >= stop
-                if target_touched and stop_touched:
-                    ambiguous_level_touch = True
-                if target_touched:
-                    target_times.append(bar["timestamp"])
-                if stop_touched:
-                    stop_times.append(bar["timestamp"])
-            target_time = target_times[0] if target_times else None
-            stop_time = stop_times[0] if stop_times else None
-            target_hit = target_time is not None
-            stop_loss_hit = stop_time is not None
-            hit_ordering_reliable = (
-                target_time is not None or stop_time is not None
-            ) and not ambiguous_level_touch
-            if target_time and stop_time and target_time == stop_time:
-                ambiguous_level_touch = True
-                hit_ordering_reliable = False
+        entry_price = prediction.get("entry_price") or prediction.get(
+            "suggested_entry_price"
+        )
+        entry_condition = prediction.get("entry_condition")
+        if entry_condition is None:
+            if prediction["decision"] == "BUY":
+                entry_condition = "CROSS_ABOVE"
+            elif prediction["decision"] == "SELL":
+                entry_condition = "CROSS_BELOW"
+            elif prediction["decision"] == "WAIT":
+                target = prediction.get("target_price")
+                stop = prediction.get("stop_loss")
+                if entry_price and target and stop:
+                    if target > entry_price and stop < entry_price:
+                        entry_condition = "AT_OR_ABOVE"
+                    elif target < entry_price and stop > entry_price:
+                        entry_condition = "AT_OR_BELOW"
 
-        mfe: float | None = None
-        mae: float | None = None
-        if bars and predicted_direction != "SIDEWAYS":
-            if predicted_direction == "UP":
-                mfe = round(
-                    (max(bar["high"] for bar in bars) - reference)
-                    / reference
-                    * 100,
-                    6,
+        entry_triggered = False
+        entry_timestamp = None
+        actual_entry_price = None
+        target_hit = False
+        stop_loss_hit = False
+        outcome_timestamp = None
+        actual_exit_price = None
+        requires_intrabar_data = request.requires_intrabar_data
+        status = "INVALID_DATA"
+        explanation = "Insufficient or inconsistent market data"
+
+        if prediction.get("status") == "CANCELLED":
+            status = "CANCELLED"
+            explanation = "Prediction was cancelled"
+        elif entry_price is None or entry_condition is None:
+            status = "INVALID_DATA"
+            explanation = "Entry price or explicit entry condition is missing"
+        elif request.data_quality == "MISSING" or not bars:
+            status = "INVALID_DATA"
+            explanation = "Historical candles are unavailable"
+        elif request.market_calendar_status != "TRADING_DAY":
+            status = "INVALID_DATA"
+            explanation = "Market calendar status is not a trading day"
+        else:
+            previous_close = None
+            for bar in bars:
+                trigger = (
+                    bar["high"] >= entry_price
+                    if entry_condition == "AT_OR_ABOVE"
+                    else bar["low"] <= entry_price
+                    if entry_condition == "AT_OR_BELOW"
+                    else bar["high"] >= entry_price
+                    and (
+                        bar["open"] <= entry_price
+                        or (previous_close is not None and previous_close < entry_price)
+                    )
+                    if entry_condition == "CROSS_ABOVE"
+                    else bar["low"] <= entry_price
+                    and (
+                        bar["open"] >= entry_price
+                        or (previous_close is not None and previous_close > entry_price)
+                    )
                 )
-                mae = round(
-                    (reference - min(bar["low"] for bar in bars))
-                    / reference
-                    * 100,
-                    6,
+                if trigger:
+                    entry_triggered = True
+                    entry_timestamp = bar["timestamp"]
+                    actual_entry_price = entry_price
+                    break
+                previous_close = bar["close"]
+
+            if not entry_triggered:
+                status = (
+                    "NO_ENTRY_EXPIRED"
+                    if actual_timestamp >= horizon_end
+                    else "PENDING_ENTRY"
+                )
+                explanation = (
+                    "Entry never triggered before expiry"
+                    if status == "NO_ENTRY_EXPIRED"
+                    else "Entry condition has not triggered"
                 )
             else:
-                mfe = round(
-                    (reference - min(bar["low"] for bar in bars))
-                    / reference
-                    * 100,
-                    6,
+                status = "ENTRY_TRIGGERED"
+                explanation = "Entry activated; target and stop-loss remain open"
+                is_long = (
+                    prediction["decision"] == "BUY"
+                    or (
+                        prediction["decision"] == "WAIT"
+                        and entry_condition in ("CROSS_ABOVE", "AT_OR_ABOVE")
+                    )
                 )
-                mae = round(
-                    (max(bar["high"] for bar in bars) - reference)
-                    / reference
-                    * 100,
-                    6,
-                )
+                target = prediction.get("target_price")
+                stop = prediction.get("stop_loss")
+                if target is not None and stop is not None:
+                    for bar in bars:
+                        if bar["timestamp"] < entry_timestamp:
+                            continue
+                        target_touched = (
+                            bar["high"] >= target
+                            if is_long
+                            else bar["low"] <= target
+                        )
+                        stop_touched = (
+                            bar["low"] <= stop
+                            if is_long
+                            else bar["high"] >= stop
+                        )
+                        if target_touched and stop_touched:
+                            status = "AMBIGUOUS"
+                            target_hit = True
+                            stop_loss_hit = True
+                            outcome_timestamp = bar["timestamp"]
+                            requires_intrabar_data = True
+                            explanation = (
+                                "Target and stop-loss touched in the same "
+                                "post-entry candle"
+                            )
+                            break
+                        if target_touched:
+                            status = "TARGET_HIT"
+                            target_hit = True
+                            outcome_timestamp = bar["timestamp"]
+                            actual_exit_price = target
+                            explanation = "Target reached after entry"
+                            break
+                        if stop_touched:
+                            status = "STOP_LOSS_HIT"
+                            stop_loss_hit = True
+                            outcome_timestamp = bar["timestamp"]
+                            actual_exit_price = stop
+                            explanation = "Stop-loss reached after entry"
+                            break
 
+        now = _now()
+        evaluation_id = existing["evaluation_id"] if existing else str(uuid4())
         transaction_cost = (
             request.brokerage_percentage
             + request.taxes_percentage
             + request.slippage_percentage
         )
-        entry = prediction.get("suggested_entry_price")
-        hypothetical_return = None
-        hypothetical_short_return = None
-        if entry and prediction["decision"] == "BUY":
-            hypothetical_return = round(
-                ((actual - entry) / entry * 100) - transaction_cost, 6
-            )
-        elif entry and prediction["decision"] == "SELL":
-            hypothetical_short_return = round(
-                ((entry - actual) / entry * 100) - transaction_cost, 6
-            )
-
-        actual_return_percentage = (
-            hypothetical_return
-            if hypothetical_return is not None
-            else hypothetical_short_return
-            if hypothetical_short_return is not None
-            else movement_pct
+        entry = prediction.get("entry_price") or prediction.get(
+            "suggested_entry_price"
         )
-        horizon_complete = actual_timestamp >= _horizon_end(
-            prediction_timestamp, prediction["prediction_horizon"]
-        )
-
-        if (
-            request.market_calendar_status != "TRADING_DAY"
-            or request.corporate_action_context
-        ):
-            outcome = "AMBIGUOUS"
-            direction_correct = None
-            explanation = "Historical OHLC data is insufficient or invalid"
-        elif not bars:
-            outcome = "EXPIRED" if horizon_complete else "OPEN"
-            direction_correct = None
-            explanation = (
-                "Historical OHLC data is missing after the horizon ended"
-                if horizon_complete
-                else "Historical OHLC data is missing and horizon remains open"
-            )
-        elif ambiguous_level_touch:
-            outcome = "AMBIGUOUS"
-            direction_correct = None
-            explanation = (
-                "Target and stop-loss touched in the same candle without "
-                "lower-timeframe ordering evidence"
-            )
-        elif target_time and stop_time and target_time < stop_time:
-            outcome = "TARGET_HIT"
-            explanation = "Target was reached before the stop-loss"
-        elif target_time and stop_time and stop_time < target_time:
-            outcome = "STOP_LOSS_HIT"
-            explanation = "Stop-loss was reached before the target"
-        elif target_time:
-            outcome = "TARGET_HIT"
-            explanation = "Target was reached"
-        elif stop_time:
-            outcome = "STOP_LOSS_HIT"
-            explanation = "Stop-loss was reached"
-        elif not horizon_complete:
-            outcome = "OPEN"
-            direction_correct = None
-            explanation = "Prediction horizon has not completed"
-        else:
-            outcome = (
-                "DIRECTION_CORRECT"
-                if direction_correct
-                else "DIRECTION_WRONG"
-            )
-            explanation = (
-                "Actual direction matched the predicted direction"
-                if direction_correct
-                else "Actual direction differed from the predicted direction"
-            )
-
-        if outcome in ("TARGET_HIT", "DIRECTION_CORRECT"):
-            successful: bool | None = True
-        elif outcome in ("STOP_LOSS_HIT", "DIRECTION_WRONG", "INVALIDATED"):
-            successful = False
-        else:
-            successful = None
-
-        reasons = []
-        if not bars:
-            reasons.append("No intraday market bars were supplied")
-        if target is None or stop is None:
-            reasons.append("Target or stop-loss was not supplied")
-        if bars and (target is None or stop is None):
-            reasons.append("Target/stop hit ordering cannot be established")
-        if request.market_calendar_status != "TRADING_DAY":
-            reasons.append(
-                f"Market calendar status is {request.market_calendar_status}"
-            )
-        if request.corporate_action_context:
-            reasons.append(
-                f"Corporate action context supplied: "
-                f"{request.corporate_action_context}"
-            )
-        reasons.extend(request.data_quality_notes)
-
-        actual_high = max(bar["high"] for bar in bars) if bars else actual
-        actual_low = min(bar["low"] for bar in bars) if bars else actual
-        if outcome == "TARGET_HIT":
-            actual_exit_price = target
-        elif outcome == "STOP_LOSS_HIT":
-            actual_exit_price = stop
-        else:
-            actual_exit_price = actual
-
-        risk = abs(entry - stop) if entry and stop else None
-        risk_reward_achieved = (
-            round(actual_return_percentage / risk, 6)
-            if actual_return_percentage is not None and risk
+        actual_return = (
+            round(((request.actual_price - entry) / entry * 100) - transaction_cost, 6)
+            if entry and prediction["decision"] == "BUY"
+            else round(((entry - request.actual_price) / entry * 100) - transaction_cost, 6)
+            if entry and prediction["decision"] == "SELL"
             else None
         )
-        evaluation_method = (
-            "AMBIGUOUS_MARKET_DATA"
-            if outcome == "AMBIGUOUS"
-            else "OHLC_LEVEL_ORDERING"
-            if bars
-            else "MISSING_HISTORICAL_DATA"
+        risk = abs(entry - prediction.get("stop_loss")) if entry and prediction.get("stop_loss") else None
+        risk_reward = (
+            round(actual_return / risk, 6)
+            if actual_return is not None and risk
+            else None
         )
-
+        reference = prediction["reference_price"]
+        mfe = None
+        mae = None
+        if bars:
+            if prediction["expected_direction"] == "UP":
+                mfe = round(
+                    (max(bar["high"] for bar in bars) - reference)
+                    / reference * 100,
+                    6,
+                )
+                mae = round(
+                    (reference - min(bar["low"] for bar in bars))
+                    / reference * 100,
+                    6,
+                )
+            elif prediction["expected_direction"] == "DOWN":
+                mfe = round(
+                    (reference - min(bar["low"] for bar in bars))
+                    / reference * 100,
+                    6,
+                )
+                mae = round(
+                    (max(bar["high"] for bar in bars) - reference)
+                    / reference * 100,
+                    6,
+                )
         data = {
-            "evaluation_id": str(uuid4()),
+            "evaluation_id": evaluation_id,
             "prediction_id": str(request.prediction_id),
             "stock_id": prediction["stock_id"],
+            "symbol": prediction["trading_symbol"],
             "stock_symbol": prediction["trading_symbol"],
-            "prediction_timestamp": prediction["analysis_timestamp"],
-            "evaluation_timestamp": actual_timestamp.isoformat(),
-            "prediction_horizon": prediction["prediction_horizon"],
-            "reference_price": reference,
-            "predicted_direction": predicted_direction,
-            "actual_direction": actual_direction,
-            "decision": prediction["decision"],
-            "entry_price": entry,
-            "target_price": target,
-            "stop_loss": stop,
-            "analysis_timestamp": prediction["analysis_timestamp"],
-            "actual_price": actual,
-            "actual_high": actual_high,
-            "actual_low": actual_low,
-            "actual_exit_price": actual_exit_price,
-            "market_bars": bars,
-            "actual_timestamp": actual_timestamp.isoformat(),
-            "absolute_price_movement": movement,
-            "percentage_price_movement": movement_pct,
-            "directional_accuracy": direction_correct,
+            "evaluation_status": status,
+            "entry_triggered": entry_triggered,
+            "entry_timestamp": entry_timestamp,
+            "actual_entry_price": actual_entry_price,
+            "entry_price": actual_entry_price,
+            "entry_condition": entry_condition,
+            "target_price": prediction.get("target_price"),
+            "stop_loss_price": prediction.get("stop_loss"),
+            "stop_loss": prediction.get("stop_loss"),
             "target_hit": target_hit,
             "stop_loss_hit": stop_loss_hit,
-            "direction_correct": direction_correct,
-            "successful": successful,
-            "outcome": outcome,
-            "actual_return_percentage": actual_return_percentage,
-            "risk_reward_achieved": risk_reward_achieved,
-            "evaluation_method": evaluation_method,
+            "outcome": status,
+            "outcome_timestamp": outcome_timestamp,
+            "actual_exit_price": actual_exit_price,
+            "actual_price": request.actual_price,
+            "actual_high": max(
+                (bar["high"] for bar in bars), default=request.actual_price
+            ),
+            "actual_low": min(
+                (bar["low"] for bar in bars), default=request.actual_price
+            ),
+            "evaluation_timestamp": actual_timestamp.isoformat(),
+            "last_evaluated_timestamp": actual_timestamp.isoformat(),
+            "data_source": request.data_source,
+            "data_quality": request.data_quality,
+            "requires_intrabar_data": requires_intrabar_data,
+            "evaluation_version": 2,
+            "request_fingerprint": fingerprint,
+            "prediction_timestamp": prediction["analysis_timestamp"],
+            "actual_timestamp": actual_timestamp.isoformat(),
+            "prediction_horizon": prediction["prediction_horizon"],
             "confidence_score": prediction.get("confidence_score"),
-            "hit_ordering_reliable": hit_ordering_reliable,
+            "market_bars": bars,
+            "successful": True if status == "TARGET_HIT" else False
+            if status == "STOP_LOSS_HIT" else None,
+            "actual_return_percentage": actual_return,
+            "hypothetical_trading_return_percentage": actual_return,
+            "risk_reward_achieved": risk_reward,
+            "transaction_cost_percentage": transaction_cost,
             "maximum_favourable_excursion_percentage": mfe,
             "maximum_adverse_excursion_percentage": mae,
-            "hypothetical_trading_return_percentage": hypothetical_return,
-            "hypothetical_short_return_percentage": hypothetical_short_return,
-            "actual_realised_return_percentage": None,
-            "actual_realised_return_basis": "NOT_SUPPLIED",
-            "transaction_cost_percentage": transaction_cost,
-            "prediction_outcome": outcome,
-            "data_quality": (
-                "INTRADAY_OHLC"
-                if bars
-                else "MISSING_HISTORICAL_DATA"
-            ),
-            "insufficient_data_reasons": reasons,
+            "evaluation_method": "ENTRY_FIRST_OHLC",
+            "prediction_outcome": status,
+            "direction_correct": None,
+            "directional_accuracy": None,
+            "hit_ordering_reliable": status != "AMBIGUOUS",
+            "insufficient_data_reasons": request.data_quality_notes,
             "market_calendar_status": request.market_calendar_status,
-            "corporate_action_context": request.corporate_action_context,
-            "data_quality_notes": request.data_quality_notes,
             "reasoning": (
-                f"{prediction.get('reasoning', '')} "
-                f"Evaluation: {explanation}"
+                f"{prediction.get('reasoning', '')} Evaluation: {explanation}"
             ).strip(),
-            "created_at": _now(),
-            "updated_at": _now(),
+            "created_at": existing["created_at"] if existing else now,
+            "updated_at": now,
         }
+        if not bars:
+            data["insufficient_data_reasons"].insert(
+                0, "No intraday market bars were supplied"
+            )
+        if status in ("ENTRY_TRIGGERED", "PENDING_ENTRY"):
+            data["actual_exit_price"] = request.actual_price
+        data["actual_direction"] = _actual_direction(
+            request.actual_price, prediction["reference_price"]
+        )
+        if existing:
+            self.repository.save_evaluation_history(
+                {
+                    "history_id": str(uuid4()),
+                    "prediction_id": str(request.prediction_id),
+                    "evaluation_id": evaluation_id,
+                    "previous_evaluation": existing,
+                    "corrected_evaluation": data,
+                    "correction_requested": request.allow_correction,
+                    "created_at": now,
+                }
+            )
         try:
-            created = self.repository.save_evaluation(
+            saved = self.repository.save_evaluation(
                 data, request.idempotency_key
             )
         except ConflictError as exc:
             raise DuplicateError(str(exc)) from exc
-        return created
+        LOGGER.info(
+            "prediction_evaluation prediction_id=%s status=%s "
+            "entry_triggered=%s entry_timestamp=%s outcome_timestamp=%s "
+            "action=%s",
+            request.prediction_id,
+            status,
+            entry_triggered,
+            entry_timestamp,
+            outcome_timestamp,
+            "updated" if existing else "created",
+        )
+        return {**saved, "_action": "updated" if existing else "created"}
 
     def evaluate_prediction(self, request: EvaluationInput) -> dict[str, Any]:
         created = self._evaluate(request)
-        return {"success": True, "evaluation": _jsonable(created)}
+        action = created.pop("_action")
+        return {
+            "success": True,
+            "evaluation": _jsonable(created),
+            "action": action,
+        }
+
+    def get_evaluation_history(
+        self, request: EvaluationHistoryInput
+    ) -> dict[str, Any]:
+        _prediction_or_raise(
+            self.repository, str(request.prediction_id)
+        )
+        history = self.repository.list_evaluation_history(
+            str(request.prediction_id)
+        )
+        return {
+            "success": True,
+            "history": _jsonable(history),
+            "count": len(history),
+        }
 
     def evaluate_stock_predictions(
         self, request: EvaluateStockInput

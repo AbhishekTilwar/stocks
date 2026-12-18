@@ -13,14 +13,35 @@ Horizon = Literal["1 day", "1 week", "1 month"]
 PredictionStatus = Literal["OPEN", "EVALUATED", "EXPIRED"]
 ReassessmentStatus = Literal["VALID", "STRENGTHENED", "WEAKENED", "INVALIDATED"]
 EvaluationOutcome = Literal[
+    "PENDING_ENTRY",
+    "ENTRY_TRIGGERED",
     "TARGET_HIT",
     "STOP_LOSS_HIT",
+    "NO_ENTRY_EXPIRED",
+    "INVALID_DATA",
+    "CANCELLED",
     "DIRECTION_CORRECT",
     "DIRECTION_WRONG",
     "EXPIRED",
     "OPEN",
     "AMBIGUOUS",
     "INVALIDATED",
+]
+EvaluationStatus = Literal[
+    "PENDING_ENTRY",
+    "ENTRY_TRIGGERED",
+    "TARGET_HIT",
+    "STOP_LOSS_HIT",
+    "AMBIGUOUS",
+    "NO_ENTRY_EXPIRED",
+    "INVALID_DATA",
+    "CANCELLED",
+]
+EntryCondition = Literal[
+    "CROSS_ABOVE",
+    "CROSS_BELOW",
+    "AT_OR_ABOVE",
+    "AT_OR_BELOW",
 ]
 
 
@@ -81,6 +102,8 @@ class PredictionCreate(StrictModel):
     reference_price: float = Field(gt=0)
     decision: Decision
     suggested_entry_price: float | None = Field(default=None, gt=0)
+    entry_condition: EntryCondition | None = None
+    entry_price: float | None = Field(default=None, gt=0)
     target_price: float | None = Field(default=None, gt=0)
     stop_loss: float | None = Field(default=None, gt=0)
     expected_direction: Direction
@@ -194,6 +217,12 @@ class EvaluationInput(StrictModel):
     ] = "UNKNOWN"
     corporate_action_context: str | None = Field(default=None, max_length=4000)
     data_quality_notes: list[str] = Field(default_factory=list)
+    data_source: str = Field(default="SUPPLIED_MARKET_DATA", min_length=1, max_length=200)
+    data_quality: Literal[
+        "FULL_INTRADAY", "DAILY_OHLC", "SNAPSHOT_ONLY", "MISSING"
+    ] = "FULL_INTRADAY"
+    requires_intrabar_data: bool = False
+    allow_correction: bool = False
     idempotency_key: str | None = Field(default=None, max_length=200)
 
     @field_validator("actual_timestamp")
@@ -214,6 +243,10 @@ class PerformanceInput(StrictModel):
     horizon: Horizon | None = None
     limit: int = Field(default=100, ge=1, le=500)
     cursor: str | None = None
+
+
+class EvaluationHistoryInput(StrictModel):
+    prediction_id: UUID
 
 
 class EvaluationFilterInput(StrictModel):

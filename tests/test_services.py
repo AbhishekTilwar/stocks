@@ -162,14 +162,14 @@ def test_evaluation_calculates_direction_and_excursions() -> None:
     result = evaluation["evaluation"]
     assert result["directional_accuracy"] is None
     assert result["direction_correct"] is None
-    assert result["outcome"] == "OPEN"
+    assert result["outcome"] == "ENTRY_TRIGGERED"
     assert result["successful"] is None
-    assert result["prediction_outcome"] == "OPEN"
+    assert result["prediction_outcome"] == "ENTRY_TRIGGERED"
     assert result["target_hit"] is False
     assert result["stop_loss_hit"] is False
     assert result["maximum_favourable_excursion_percentage"] == 15
     assert result["maximum_adverse_excursion_percentage"] == 5
-    assert result["prediction_outcome"] == "OPEN"
+    assert result["prediction_outcome"] == "ENTRY_TRIGGERED"
     assert result["hypothetical_trading_return_percentage"] == 9.7
     assert result["actual_return_percentage"] == 9.7
     assert result["risk_reward_achieved"] == 0.97
@@ -191,11 +191,11 @@ def test_missing_market_bars_is_explicitly_neutral() -> None:
         )
     )
     result = evaluation["evaluation"]
-    assert result["prediction_outcome"] == "OPEN"
-    assert result["outcome"] == "OPEN"
+    assert result["prediction_outcome"] == "INVALID_DATA"
+    assert result["outcome"] == "INVALID_DATA"
     assert result["successful"] is None
-    assert result["target_hit"] is None
-    assert result["stop_loss_hit"] is None
+    assert result["target_hit"] is False
+    assert result["stop_loss_hit"] is False
     assert "No intraday market bars were supplied" in result[
         "insufficient_data_reasons"
     ]
@@ -216,7 +216,7 @@ def test_missing_data_at_horizon_end_is_expired() -> None:
         )
     )
     result = evaluation["evaluation"]
-    assert result["outcome"] == "EXPIRED"
+    assert result["outcome"] == "INVALID_DATA"
     assert result["successful"] is None
     assert result["direction_correct"] is None
 
@@ -256,7 +256,7 @@ def test_target_reached_before_stop_loss() -> None:
     assert result["outcome"] == "TARGET_HIT"
     assert result["successful"] is True
     assert result["target_hit"] is True
-    assert result["stop_loss_hit"] is True
+    assert result["stop_loss_hit"] is False
     assert result["hit_ordering_reliable"] is True
     assert result["actual_exit_price"] == 120
 
@@ -349,9 +349,9 @@ def test_expired_direction_wrong_is_not_a_target_result() -> None:
         )
     )
     result = evaluation["evaluation"]
-    assert result["outcome"] == "DIRECTION_WRONG"
-    assert result["successful"] is False
-    assert result["direction_correct"] is False
+    assert result["outcome"] == "ENTRY_TRIGGERED"
+    assert result["successful"] is None
+    assert result["direction_correct"] is None
 
 
 def test_multiple_stocks_and_prediction_horizons() -> None:
