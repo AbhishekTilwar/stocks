@@ -24,6 +24,17 @@ async function post(path, payload) {
   return response.json();
 }
 
+async function del(path) {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    method: "DELETE",
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw new Error(body?.error?.message || `Request failed (${response.status})`);
+  }
+  return response.json();
+}
+
 export const dashboardApi = {
   summary: () => get("/api/dashboard/summary"),
   accuracy: () => get("/api/dashboard/accuracy"),
@@ -43,4 +54,7 @@ export const dashboardApi = {
     get(`/api/evaluations/${encodeURIComponent(predictionId)}`),
   setStockMonitoring: (stockId, enabled) =>
     post(`/api/stocks/${encodeURIComponent(stockId)}/monitoring`, { enabled }),
+  deletePrediction: (predictionId) =>
+    del(`/api/predictions/${encodeURIComponent(predictionId)}`),
+  refreshPrices: () => post("/api/dashboard/refresh-prices", {}),
 };

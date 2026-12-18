@@ -62,6 +62,7 @@ class Repository(ABC):
 
     @abstractmethod
     def get_prediction(self, prediction_id: str) -> dict[str, Any] | None: ...
+    def delete_prediction(self, prediction_id: str) -> bool: ...
 
     @abstractmethod
     def list_predictions(
@@ -246,6 +247,20 @@ class MemoryRepository(Repository):
         with self._lock:
             value = self._data["predictions"].get(prediction_id)
             return deepcopy(value) if value else None
+
+    def delete_prediction(self, prediction_id: str) -> bool:
+        with self._lock:
+            if prediction_id not in self._data["predictions"]:
+                return False
+            del self._data["predictions"][prediction_id]
+            eval_ids = [
+                eid
+                for eid, ev in self._data["evaluations"].items()
+                if ev.get("prediction_id") == prediction_id
+            ]
+            for eid in eval_ids:
+                del self._data["evaluations"][eid]
+            return True
 
     def list_predictions(
         self,
@@ -538,6 +553,20 @@ class FirestoreRepository(Repository):
     def get_prediction(self, prediction_id: str) -> dict[str, Any] | None:
         snapshot = self._db.collection("predictions").document(prediction_id).get()
         return snapshot.to_dict() if snapshot.exists else None
+
+    def delete_prediction(self, prediction_id: str) -> bool:
+        doc_ref = self._db.collection("predictions").document(prediction_id)
+        if not doc_ref.get().exists:
+            return False
+        doc_ref.delete()
+        eval_docs = (
+            self._db.collection("evaluations")
+            .where("prediction_id", "==", prediction_id)
+            .stream()
+        )
+        for ev_doc in eval_docs:
+            ev_doc.reference.delete()
+        return True
 
     def list_predictions(
         self,

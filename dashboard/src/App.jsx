@@ -280,7 +280,7 @@ function PredictionDetails({ item, onClose }) {
   );
 }
 
-function PredictionTable({ items, onOpen }) {
+function PredictionTable({ items, onOpen, onDelete, deletingId }) {
   const [search, setSearch] = useState("");
   const [outcome, setOutcome] = useState("");
   const [decision, setDecision] = useState("");
@@ -364,6 +364,7 @@ function PredictionTable({ items, onOpen }) {
               <th>Outcome</th>
               <th>Success</th>
               <th>Confidence</th>
+              <th>Action</th>
             </tr>
           </thead>
           <tbody>
@@ -371,6 +372,7 @@ function PredictionTable({ items, onOpen }) {
               const prediction = item.prediction;
               const evaluation = item.evaluation;
               const outcomeValue = evaluation?.outcome || "OPEN";
+              const isDeleting = deletingId === prediction.prediction_id;
               return (
                 <tr key={prediction.prediction_id} onClick={() => onOpen(item)}>
                   <td>
@@ -408,6 +410,19 @@ function PredictionTable({ items, onOpen }) {
                         : "No"}
                   </td>
                   <td>{formatPercent(prediction.confidence_score)}</td>
+                  <td>
+                    <button
+                      type="button"
+                      className="delete-row-btn"
+                      disabled={isDeleting}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onDelete(prediction);
+                      }}
+                    >
+                      {isDeleting ? "Deleting..." : "Delete"}
+                    </button>
+                  </td>
                 </tr>
               );
             })}
@@ -431,9 +446,18 @@ function PredictionTable({ items, onOpen }) {
 }
 
 function OpenPredictions({ items, onToggleMonitoring, busyStockIds, onOpen }) {
-  const open = items.filter(
-    (item) => !item.evaluation || item.evaluation.outcome === "OPEN",
-  );
+  const open = useMemo(() => {
+    const seen = new Set();
+    const latestPerStock = [];
+    for (const item of items) {
+      if (item.evaluation && item.evaluation.outcome !== "OPEN") continue;
+      const key = item.prediction.stock_id || item.prediction.trading_symbol;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      latestPerStock.push(item);
+    }
+    return latestPerStock;
+  }, [items]);
   const activeCount = open.filter((item) => item.monitoring_enabled !== false).length;
 
   return (
@@ -442,8 +466,8 @@ function OpenPredictions({ items, onToggleMonitoring, busyStockIds, onOpen }) {
         <div>
           <h2>Open predictions</h2>
           <p>
-            Continuous monitoring until you pause a stock. {activeCount} of {open.length}{" "}
-            actively monitored.
+            Latest open call per stock. {activeCount} of {open.length} actively
+            monitored.
           </p>
         </div>
       </div>
@@ -599,6 +623,9 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [actionError, setActionError] = useState("");
+  const [actionNotice, setActionNotice] = useState("");
+  const [updatingPrices, setUpdatingPrices] = useState(false);
+  const [deletingId, setDeletingId] = useState("");
   const [summary, setSummary] = useState(null);
   const [accuracy, setAccuracy] = useState(null);
   const [stockPerformance, setStockPerformance] = useState([]);
@@ -607,8 +634,8 @@ export default function App() {
   const [selected, setSelected] = useState(null);
   const [busyStockIds, setBusyStockIds] = useState({});
 
-  async function load() {
-    setLoading(true);
+  async function load({ silent = false } = {}) {
+    if (!silent) setLoading(true);
     setError("");
     try {
       const [summaryResult, accuracyResult, stockResult, horizonResult, recentResult] =
@@ -627,7 +654,46 @@ export default function App() {
     } catch (err) {
       setError(err.message);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
+    }
+  }
+
+  async function handleUpdatePrices() {
+    setActionError("");
+    setActionNotice("");
+    setUpdatingPrices(true);
+    try {
+      const result = await dashboardApi.refreshPrices();
+      await load({ silent: true });
+      setActionNotice(
+        `Updated ${result.updated} stock ${result.updated === 1 ? "price" : "prices"} from Kite MCP.`,
+      );
+    } catch (err) {
+      setActionError(err.message || "Could not update prices from Kite MCP.");
+    } finally {
+      setUpdatingPrices(false);
+    }
+  }
+
+  async function handleDeletePrediction(prediction) {
+    const confirmed = window.confirm(
+      `Delete ${prediction.trading_symbol} prediction from ${formatIST(prediction.analysis_timestamp)}?`,
+    );
+    if (!confirmed) return;
+    setActionError("");
+    setActionNotice("");
+    setDeletingId(prediction.prediction_id);
+    try {
+      await dashboardApi.deletePrediction(prediction.prediction_id);
+      if (selected?.prediction?.prediction_id === prediction.prediction_id) {
+        setSelected(null);
+      }
+      await load({ silent: true });
+      setActionNotice(`Deleted ${prediction.trading_symbol} prediction.`);
+    } catch (err) {
+      setActionError(err.message || "Could not delete prediction.");
+    } finally {
+      setDeletingId("");
     }
   }
 
@@ -681,11 +747,22 @@ export default function App() {
             <span className="monitor-dot" aria-hidden="true" />
             Live monitoring
           </span>
-          <button onClick={load}>Refresh</button>
+          <button
+            type="button"
+            className="update-prices-btn"
+            disabled={updatingPrices}
+            onClick={handleUpdatePrices}
+          >
+            {updatingPrices ? "Updating prices..." : "Update latest prices"}
+          </button>
+          <button type="button" onClick={() => load()}>
+            Refresh
+          </button>
         </div>
       </header>
 
       {actionError && <div className="error-banner">{actionError}</div>}
+      {actionNotice && <div className="success-banner">{actionNotice}</div>}
 
       <section className="metric-grid">
         <MetricCard
@@ -790,7 +867,12 @@ export default function App() {
         </ChartCard>
       </section>
 
-      <PredictionTable items={recent} onOpen={setSelected} />
+      <PredictionTable
+        items={recent}
+        onOpen={setSelected}
+        onDelete={handleDeletePrediction}
+        deletingId={deletingId}
+      />
 
       {selected && (
         <PredictionDetails item={selected} onClose={() => setSelected(null)} />

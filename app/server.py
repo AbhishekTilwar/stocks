@@ -95,6 +95,7 @@ def _tool_call(function):
 
 def create_mcp_server(
     service: StockAnalysisService,
+    settings: Settings | None = None,
 ) -> FastMCP:
     mcp = FastMCP(
         "Stock Analysis MCP",
@@ -108,7 +109,7 @@ def create_mcp_server(
             enable_dns_rebinding_protection=False,
         ),
     )
-    register_api_routes(mcp, service)
+    register_api_routes(mcp, service, settings)
 
     @mcp.tool(name="add_stock")
     def add_stock(request: StockCreate) -> dict:
@@ -333,7 +334,7 @@ class PublicMcpMiddleware(BaseHTTPMiddleware):
 
 
 def create_app(service: StockAnalysisService, settings: Settings):
-    mcp = create_mcp_server(service)
+    mcp = create_mcp_server(service, settings)
     app = mcp.streamable_http_app()
     original_lifespan = app.router.lifespan_context
     keepalive_target = _keepalive_target(settings)
@@ -372,7 +373,7 @@ def create_app(service: StockAnalysisService, settings: Settings):
     app.add_middleware(
         CORSMiddleware,
         allow_origins=origins,
-        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
         allow_headers=["*"],
     )
     return app

@@ -17,6 +17,8 @@ class Settings(BaseSettings):
     render_external_url: str = ""
     keepalive_interval_seconds: float = Field(default=5.0, gt=0)
     cors_allowed_origins: str = "*"
+    kite_mcp_url: str = "https://mcp.kite.trade/mcp"
+    kite_mcp_token: str = ""
 
 
 @lru_cache
